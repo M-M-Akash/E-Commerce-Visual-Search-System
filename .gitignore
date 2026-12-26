@@ -1,0 +1,23 @@
+.venv/
+.vscode/
+__pycache__/
+.env
+.ruff_cache/
+.pytest_cache/
+qdrant_data/
+qdrant_storage/
+/models/
+*.stale.npy
+CLAUDE.md
+.claude/
+.github/
+.python-version
+
+# Local secrets and logs
+.env.*
+!.env.example
+*.log
+*.tsbuildinfo
+
+# The model author's readme, downloaded for reference (its content is summarised in README.md)
+/media/Readme.md

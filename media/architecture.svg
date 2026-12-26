@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1410" height="660" viewBox="0 0 1410 660" font-family="Helvetica, Arial, sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#333"/></marker></defs>
+<rect width="1410" height="660" fill="#fff"/>
+<rect x="250" y="30" width="920" height="146" rx="12" fill="#fafafa" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="266" y="53" font-size="15" font-weight="700" fill="#8a8a8a" text-anchor="start">Training pipeline (planned, not built yet)</text>
+<rect x="270" y="74" width="180" height="80" rx="8" fill="#f0f0f0" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="360.0" y="103.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Training data store</text>
+<text x="360.0" y="120.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">newly added images</text>
+<text x="360.0" y="137.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">+ category labels</text>
+<rect x="500" y="74" width="180" height="80" rx="8" fill="#f0f0f0" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="590.0" y="103.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Train / fine-tune</text>
+<text x="590.0" y="120.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">encoder on the</text>
+<text x="590.0" y="137.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">collected images</text>
+<rect x="730" y="74" width="180" height="80" rx="8" fill="#f0f0f0" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="820.0" y="103.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Evaluate</text>
+<text x="820.0" y="120.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">compare with the</text>
+<text x="820.0" y="137.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">current model</text>
+<rect x="960" y="74" width="180" height="80" rx="8" fill="#f0f0f0" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1050.0" y="103.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Release model</text>
+<text x="1050.0" y="120.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">export to ONNX,</text>
+<text x="1050.0" y="137.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">re-index gallery</text>
+<path d="M450 114H500" fill="none" stroke="#333" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<path d="M680 114H730" fill="none" stroke="#333" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<path d="M910 114H960" fill="none" stroke="#333" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<path d="M990 154V212H550.0V280" fill="none" stroke="#333" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="775" y="205" font-size="12" font-weight="400" fill="#666" text-anchor="middle">new encoder (all gallery embeddings are rebuilt)</text>
+<rect x="20" y="224" width="1150" height="176" rx="12" fill="none" stroke="#555" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="36" y="247" font-size="15" font-weight="700" fill="#555" text-anchor="start">Indexing pipeline</text>
+<rect x="40" y="280" width="180" height="80" rx="8" fill="#fff" stroke="#555" stroke-width="1.5"/>
+<text x="130.0" y="309.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">New gallery image</text>
+<text x="130.0" y="326.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">category chosen</text>
+<text x="130.0" y="343.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">by the uploader</text>
+<rect x="270" y="280" width="180" height="80" rx="8" fill="#fdf0df" stroke="#c27c1c" stroke-width="1.5"/>
+<text x="360.0" y="309.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Object storage</text>
+<text x="360.0" y="326.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">AWS S3, one folder</text>
+<text x="360.0" y="343.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">per category</text>
+<rect x="500" y="280" width="180" height="80" rx="8" fill="#eaf1fb" stroke="#3b6fb6" stroke-width="1.5"/>
+<text x="590.0" y="309.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Indexing worker</text>
+<text x="590.0" y="326.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">Arq: preprocess</text>
+<text x="590.0" y="343.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">+ embed (encoder)</text>
+<rect x="730" y="280" width="180" height="80" rx="8" fill="#fbe9ee" stroke="#b8405e" stroke-width="1.5"/>
+<text x="820.0" y="309.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Qdrant index</text>
+<text x="820.0" y="326.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">128-d vector</text>
+<text x="820.0" y="343.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">+ category</text>
+<rect x="960" y="280" width="180" height="80" rx="8" fill="#e8f5ec" stroke="#3c8d5a" stroke-width="1.5"/>
+<text x="1050.0" y="309.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">PostgreSQL</text>
+<text x="1050.0" y="326.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">image path, category,</text>
+<text x="1050.0" y="343.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">status</text>
+<path d="M220 320H270" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="245" y="310" font-size="12" font-weight="400" fill="#1a1a1a" text-anchor="middle">upload</text>
+<path d="M450 320H500" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="475" y="310" font-size="12" font-weight="400" fill="#1a1a1a" text-anchor="middle">job</text>
+<text x="475" y="338" font-size="11" font-weight="400" fill="#666" text-anchor="middle">(Redis)</text>
+<path d="M680 320H730" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="705" y="310" font-size="12" font-weight="400" fill="#1a1a1a" text-anchor="middle">upsert</text>
+<path d="M630.0 280V256H1050.0V280" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="930" y="250" font-size="12" font-weight="400" fill="#1a1a1a" text-anchor="middle">status: pending → processing → indexed</text>
+<path d="M360.0 280V154" fill="none" stroke="#333" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="368.0" y="196" font-size="12" font-weight="400" fill="#666" text-anchor="start">copy new images</text>
+<rect x="20" y="446" width="1150" height="176" rx="12" fill="none" stroke="#555" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="36" y="469" font-size="15" font-weight="700" fill="#555" text-anchor="start">Prediction pipeline (FastAPI, POST /search/stream)</text>
+<rect x="40" y="510" width="180" height="80" rx="8" fill="#fff" stroke="#555" stroke-width="1.5"/>
+<text x="130.0" y="539.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Query image</text>
+<text x="130.0" y="556.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">photo from the</text>
+<text x="130.0" y="573.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">search page</text>
+<rect x="270" y="510" width="180" height="80" rx="8" fill="#eaf1fb" stroke="#3b6fb6" stroke-width="1.5"/>
+<text x="360.0" y="539.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Object detection</text>
+<text x="360.0" y="556.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">find items and</text>
+<text x="360.0" y="573.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">crop each one</text>
+<rect x="500" y="510" width="180" height="80" rx="8" fill="#eaf1fb" stroke="#3b6fb6" stroke-width="1.5"/>
+<text x="590.0" y="539.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Embedding</text>
+<text x="590.0" y="556.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">preprocess +</text>
+<text x="590.0" y="573.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">encode every crop</text>
+<rect x="730" y="510" width="180" height="80" rx="8" fill="#fbe9ee" stroke="#b8405e" stroke-width="1.5"/>
+<text x="820.0" y="539.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Nearest neighbours</text>
+<text x="820.0" y="556.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">top-k within the</text>
+<text x="820.0" y="573.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">same category</text>
+<rect x="960" y="510" width="180" height="80" rx="8" fill="#eaf1fb" stroke="#3b6fb6" stroke-width="1.5"/>
+<text x="1050.0" y="539.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Filter</text>
+<text x="1050.0" y="556.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">indexed rows only,</text>
+<text x="1050.0" y="573.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">score above 0.3</text>
+<path d="M220 550H270" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M450 550H500" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M680 550H730" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M910 550H960" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M820.0 360V510" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="828.0" y="430" font-size="12" font-weight="400" fill="#1a1a1a" text-anchor="start">vector search</text>
+<path d="M1050.0 360V510" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="1058.0" y="430" font-size="12" font-weight="400" fill="#1a1a1a" text-anchor="start">row status</text>
+<path d="M1140 550H1190" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="1180" y="446" width="200" height="176" rx="12" fill="none" stroke="#555" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="1196" y="469" font-size="15" font-weight="700" fill="#555" text-anchor="start">Similar products</text>
+<rect x="1198" y="500" width="48" height="66" rx="5" fill="#c9d8ee" stroke="#555"/>
+<rect x="1256" y="500" width="48" height="66" rx="5" fill="#f3d9b1" stroke="#555"/>
+<rect x="1314" y="500" width="48" height="66" rx="5" fill="#cfe6d6" stroke="#555"/>
+<text x="1280.0" y="590" font-size="12" font-weight="400" fill="#444" text-anchor="middle">one row per detected item</text>
+<text x="20" y="648" font-size="12" font-weight="400" fill="#555" text-anchor="start">Solid: built.  Dashed grey: planned.  The API and the worker each load the models in their own process.</text>
+</svg>

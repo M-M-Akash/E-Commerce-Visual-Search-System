@@ -1,0 +1,8 @@
+# The backend image only needs pyproject.toml, uv.lock, alembic.ini, migrations/ and src/.
+*
+!pyproject.toml
+!uv.lock
+!alembic.ini
+!migrations
+!src
+**/__pycache__

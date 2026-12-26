@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visual search gallery</title>
+<style>
+  :root { --line:#d9d9de; --muted:#65656f; --accent:#2f54c9; --bad:#b3261e; --ok:#1d7a46; }
+  body { font:15px/1.5 system-ui,sans-serif; max-width:960px; margin:0 auto; padding:24px 16px; color:#1b1b1f; background:#fff; }
+  h1 { font-size:22px; } h2 { font-size:17px; margin-top:32px; border-top:1px solid var(--line); padding-top:20px; }
+  form { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+  select,button,input { font:inherit; }
+  button { padding:6px 14px; border:1px solid var(--accent); border-radius:6px; background:var(--accent); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  button.plain { background:#fff; color:var(--bad); border-color:var(--line); padding:2px 8px; font-size:13px; }
+  #jobs { max-height:320px; overflow-y:auto; }
+  .job { display:grid; grid-template-columns:2fr 1fr 2fr; gap:12px; align-items:center; border-bottom:1px solid var(--line); padding:6px 0; overflow-wrap:anywhere; }
+  .job progress { width:100%; }
+  .step { margin:0; color:var(--muted); } .step.done { color:var(--ok); } .step.fail { color:var(--bad); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; margin-top:12px; }
+  figure { margin:0; border:1px solid var(--line); border-radius:8px; padding:8px; font-size:13px; overflow-wrap:anywhere; }
+  figure img,.noimg { width:100%; aspect-ratio:1; object-fit:contain; display:block; background:#f4f4f6; }
+  .muted { color:var(--muted); }
+</style>
+</head>
+<body>
+<h1>Visual search gallery</h1>
+
+<h2>Add images</h2>
+<form id="upload-form">
+  <label>Category <select id="category" required></select></label>
+  <input id="files" type="file" accept="image/jpeg,image/png,image/webp" multiple required>
+  <button>Upload</button>
+</form>
+<p id="summary" class="muted" aria-live="polite"></p>
+<p id="stalled" class="step fail" hidden>Nothing has been indexed for a minute. Is the worker running?</p>
+<div id="jobs"></div>
+
+<h2>Gallery <span id="counts" class="muted"></span></h2>
+<button id="refresh" type="button">Refresh</button>
+<div id="gallery" class="grid"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Text is always set with textContent, never as HTML.
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  if (res.ok) return res.status === 204 ? null : res.json();
+  const body = await res.json().catch(() => null);
+  const detail = body?.detail;
+  throw new Error(`${res.status} ${typeof detail === "string" ? detail : JSON.stringify(detail) ?? res.statusText}`);
+}
+
+const PARALLEL_UPLOADS = 4; // browsers allow about 6 connections per host
+const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const indexing = new Map(); // image id -> job whose file is uploaded and awaiting the worker
+let jobs = [];
+let uploading = false;
+
+function newJob(file, category) {
+  const bar = el("progress", { max: 1, value: 0 });
+  const status = el("span", { className: "step", textContent: "Waiting" });
+  $("jobs").append(el("div", { className: "job" },
+    el("span", { textContent: `${file.name} → ${category}` }), bar, status));
+  const job = { file, category, bar, status, state: "queued" };
+  jobs.push(job);
+  return job;
+}
+
+function setStatus(job, state, text) {
+  job.state = state;
+  job.status.textContent = text;
+  job.status.className = state === "failed" ? "step fail" : state === "indexed" ? "step done" : "step";
+  const count = (...states) => jobs.filter((j) => states.includes(j.state)).length;
+  $("summary").textContent = `${count("uploaded", "indexed")} of ${jobs.length} uploaded · ` +
+    `${count("indexed")} searchable` + (count("failed") ? ` · ${count("failed")} failed` : "");
+}
+
+// XMLHttpRequest, because fetch cannot report upload progress.
+function sendToStorage(upload, file, onProgress) {
+  const form = new FormData();
+  for (const [name, value] of Object.entries(upload.fields)) form.append(name, value);
+  form.append("file", file); // must be the last field
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onload = () => xhr.status < 300 ? resolve() : reject(new Error(`Storage refused the file (${xhr.status})`));
+    xhr.onerror = () => reject(new Error("The browser could not reach storage. Check the bucket's CORS rule."));
+    xhr.open("POST", upload.url);
+    xhr.send(form);
+  });
+}
+
+async function uploadImage(job) {
+  const { file, category } = job;
+  try {
+    if (!ALLOWED_TYPES.includes(file.type)) throw new Error("Only JPEG, PNG or WebP images are allowed");
+    setStatus(job, "uploading", "Uploading");
+    const { image, upload } = await api("/gallery/images", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ category, content_type: file.type, size_bytes: file.size }),
+    });
+    await sendToStorage(upload, file, (done) => {
+      job.bar.value = done;
+      job.status.textContent = `Uploading ${Math.round(done * 100)}%`;
+    });
+    await api(`/gallery/images/${image.id}/complete`, { method: "POST" });
+    job.bar.value = 1;
+    setStatus(job, "uploaded", "Uploaded. Waiting to be indexed");
+    indexing.set(image.id, job);
+  } catch (error) {
+    setStatus(job, "failed", error.message);
+  }
+}
+
+// One loop checks everything waiting, so a big batch doesn't flood the API.
+async function watchIndexing() {
+  let lastChange = Date.now();
+  let changed = false;
+  for (;;) {
+    await sleep(1500);
+    for (const [id, job] of indexing) {
+      const image = await api(`/gallery/images/${id}`).catch(() => null);
+      if (image?.status !== "indexed" && image?.status !== "failed") continue;
+      indexing.delete(id);
+      setStatus(job, image.status, image.status === "indexed" ? "Complete" : image.error || "Indexing failed");
+      lastChange = Date.now();
+      changed = true;
+    }
+    if (changed) { await loadGallery(); changed = false; }
+    if (!indexing.size) lastChange = Date.now();
+    $("stalled").hidden = Date.now() - lastChange < 60000;
+  }
+}
+
+async function loadGallery() {
+  try {
+    const page = await api("/gallery/images?limit=200");
+    $("counts").textContent = `(${page.total})`;
+    $("gallery").replaceChildren(...page.items.map((image) => {
+      const remove = el("button", { type: "button", className: "plain", textContent: "Delete" });
+      remove.onclick = async () => {
+        if (!confirm("Delete this image from the gallery and storage?")) return;
+        await api(`/gallery/images/${image.id}`, { method: "DELETE" }).catch((e) => alert(e.message));
+        loadGallery();
+      };
+      return el("figure", {},
+        image.image_url
+          ? el("img", { src: image.image_url, alt: image.category, loading: "lazy" })
+          : el("div", { className: "noimg" }),
+        el("figcaption", {}, `${image.category} · ${image.status}`, el("br"), remove));
+    }));
+    if (!page.total) $("gallery").append(el("p", { className: "muted", textContent: "No images yet." }));
+  } catch (error) {
+    $("gallery").replaceChildren(el("p", { textContent: error.message }));
+  }
+}
+
+$("upload-form").onsubmit = async (event) => {
+  event.preventDefault();
+  const button = event.submitter;
+  button.disabled = true;
+  uploading = true;
+  const category = $("category").value;
+  const queue = [...$("files").files].map((file) => newJob(file, category));
+  queue.forEach((job) => setStatus(job, "queued", "Waiting"));
+  $("files").value = "";
+  const next = async () => {
+    while (queue.length) await uploadImage(queue.shift());
+  };
+  await Promise.all(Array.from({ length: PARALLEL_UPLOADS }, next));
+  uploading = false;
+  button.disabled = false;
+  await loadGallery();
+};
+
+window.onbeforeunload = (event) => {
+  if (uploading) event.preventDefault(); // files not sent yet would be lost
+};
+watchIndexing();
+
+$("refresh").onclick = loadGallery;
+api("/search/categories")
+  .then(({ categories }) => $("category").append(...categories.map((c) => el("option", { value: c, textContent: c }))))
+  .catch((e) => alert(e.message));
+loadGallery();
+</script>
+</body>
+</html>

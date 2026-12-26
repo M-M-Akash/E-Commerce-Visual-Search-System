@@ -1,0 +1,132 @@
+# `docker compose up -d` starts only the databases, for running the app from source.
+# `docker compose --profile app up -d --build` starts the whole system.
+
+x-backend: &backend
+  image: visual-search-backend:local
+  profiles: [app]
+  env_file: .env
+  # Inside the compose network the databases are reached by service name, not localhost.
+  environment:
+    DATABASE_URL: postgresql+asyncpg://app:app@postgres:5432/visual_search
+    QDRANT_URL: http://qdrant:6333
+    INDEXING_REDIS_URL: redis://redis:6379/0
+    ML_ONNX_DIR: /data/models
+  volumes:
+    - ${MODELS_VOLUME:-models_data}:/data/models   # set to ./models to reuse a local export
+    - hf_cache:/data/huggingface
+
+services:
+  # One-off: downloads the checkpoints and converts them to ONNX. Skips if already done.
+  models:
+    <<: *backend
+    build: .
+    command: ["python", "-m", "src.ml.export"]
+    mem_limit: 3g
+
+  # One-off: creates or upgrades the database tables.
+  migrate:
+    <<: *backend
+    pull_policy: never
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      models: {condition: service_completed_successfully}   # also means the image is built
+      postgres: {condition: service_healthy}
+
+  api:
+    <<: *backend
+    pull_policy: never
+    ports:
+      - "127.0.0.1:8000:8000"   # API docs, health and (if enabled) the gallery endpoints
+    depends_on: &ready
+      models: {condition: service_completed_successfully}
+      migrate: {condition: service_completed_successfully}
+      qdrant: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    mem_limit: 3g
+    restart: unless-stopped
+
+  worker:
+    <<: *backend
+    pull_policy: never
+    command: ["arq", "src.indexing.worker.WorkerSettings"]
+    depends_on: *ready
+    mem_limit: 2g
+    restart: unless-stopped
+
+  # The search page. nginx serves it and forwards only /search to the API.
+  web:
+    build: ./frontend
+    image: visual-search-web:local
+    profiles: [app]
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:80"
+    depends_on:
+      api: {condition: service_healthy}
+    mem_limit: 128m
+    restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.1  # keep major.minor in step with qdrant-client
+    ports:
+      - "127.0.0.1:6333:6333"   # REST
+      - "127.0.0.1:6334:6334"   # gRPC
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    environment:
+      QDRANT__TELEMETRY_DISABLED: "true"
+      # Set this (and QDRANT_API_KEY for the app) anywhere outside your laptop.
+      # QDRANT__SERVICE__API_KEY: change-me
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17
+    ports:
+      - "127.0.0.1:5434:5432"   # 5434 on the host: 5432/5433 are taken by local Postgres instances
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: visual_search
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d visual_search"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    command: ["redis-server", "--appendonly", "yes"]   # queued jobs survive a restart
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  qdrant_storage:
+  postgres_data:
+  redis_data:
+  models_data:
+  hf_cache:
