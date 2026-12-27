@@ -40,8 +40,7 @@ class VisualSearchModels:
     """
 
     def __init__(self, settings: MLConfig, *, load_detector: bool = True) -> None:
-        """`load_detector=False` for the indexing worker, which only embeds whole
-        gallery images (their category comes from the uploader)."""
+        """`load_detector=False` for a process that only embeds whole product photos."""
         self.settings = settings
         Image.MAX_IMAGE_PIXELS = settings.MAX_IMAGE_PIXELS
         if settings.TORCH_NUM_THREADS:
@@ -71,7 +70,7 @@ class VisualSearchModels:
             use_fast=False,
         )
         self.backend = create_backend(settings, load_detector=load_detector)
-        # Must stay identical to the transform used to embed the gallery.
+        # Must stay identical to the transform used to embed the product photos.
         self.encoder_transform = T.Compose(
             [
                 T.Resize((ENCODER_INPUT_SIZE, ENCODER_INPUT_SIZE)),
@@ -155,10 +154,18 @@ class VisualSearchModels:
     def embed_items(self, image: Image.Image, detections: list[Detection]) -> np.ndarray:
         return self.embed([image.crop(d.box) for d in detections])
 
-    def embed_gallery_image(self, data: bytes) -> tuple[np.ndarray, int, int]:
-        """Whole-image embedding for a gallery product shot: (vector, width, height).
+    def embed_product_photo(self, data: bytes) -> tuple[np.ndarray, int, int]:
+        """Whole-image embedding for a clean product shot: (vector, width, height).
 
-        Same transform the original gallery was embedded with, so new and old gallery
-        vectors are comparable."""
+        Same transform as for query crops, so the vectors are comparable."""
         image = self.decode_image(data)
         return self.embed([image])[0], image.width, image.height
+
+    def locate_item(
+        self, data: bytes, category: str
+    ) -> tuple[tuple[float, float, float, float] | None, int, int]:
+        """The largest detected item of exactly this category: (box or None, width, height)."""
+        image, detections = self.decode_and_detect(data)
+        boxes = [d.box for d in detections if d.category == category]
+        largest = max(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), default=None)
+        return largest, image.width, image.height

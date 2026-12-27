@@ -1,0 +1,12 @@
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class CatalogConfig(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="CATALOG_", env_file=".env", extra="ignore")
+
+    # Enforced by object storage itself via the presigned POST policy.
+    MAX_UPLOAD_BYTES: int = Field(default=20 * 1024 * 1024, ge=1)
+
+
+catalog_settings = CatalogConfig()

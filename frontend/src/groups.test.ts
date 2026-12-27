@@ -4,6 +4,7 @@ import type { Match } from "./types";
 import type { Item } from "./useSearch";
 
 const match = (id: string, score: number): Match => ({
+  product_id: id,
   image_id: id,
   score,
   category: "shoes",
@@ -28,6 +29,15 @@ test("puts both shoes in one row, listing each product once with its best score"
   expect(groups.map((g) => [g.category, g.indices])).toEqual([["shoes", [0, 2]], ["hat", [1]]]);
   expect(groups[0].score).toBe(0.8);
   expect(groups[0].matches?.map((m) => [m.image_id, m.score])).toEqual([["a", 0.84], ["c", 0.6], ["b", 0.5]]);
+});
+
+test("lists a product once when each shoe matched a different photo of it", () => {
+  const photo = (imageId: string, score: number) => ({ ...match("a", score), image_id: imageId });
+  const [group] = groupItems([
+    item("shoes", 0.7, [photo("front", 0.6)]),
+    item("shoes", 0.6, [photo("side", 0.8)]),
+  ]);
+  expect(group.matches?.map((m) => m.image_id)).toEqual(["side"]);
 });
 
 test("shows the first shoe's products while the second is still searching", () => {

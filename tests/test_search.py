@@ -4,7 +4,6 @@ Requires: docker compose up -d
 """
 
 import io
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
@@ -14,13 +13,6 @@ from src.search.config import search_settings
 from tests.helpers import search
 
 pytestmark = pytest.mark.integration
-
-QUERY_IMAGE = Path("media/query_image1.png")
-
-
-@pytest.fixture(scope="session")
-def query_image() -> bytes:
-    return QUERY_IMAGE.read_bytes()
 
 
 async def test_ready(client: AsyncClient) -> None:
@@ -43,7 +35,7 @@ async def test_categories(client: AsyncClient) -> None:
 
 
 async def test_search_returns_same_category_matches(
-    client: AsyncClient, gallery: dict[str, str], http: AsyncClient, query_image: bytes
+    client: AsyncClient, positives: dict[str, dict], http: AsyncClient, query_image: bytes
 ) -> None:
     body = await search(client, query_image, top_k=3)
     assert body["items"], "expected at least one detected item"
@@ -87,7 +79,7 @@ async def test_top_k_is_bounded(client: AsyncClient, query_image: bytes) -> None
     resp = await client.post(
         "/search/stream",
         params={"top_k": 500},
-        files={"image": (QUERY_IMAGE.name, query_image, "image/png")},
+        files={"image": ("q.png", query_image, "image/png")},
     )
     assert resp.status_code == 422
 
@@ -102,7 +94,7 @@ async def test_odd_image_sizes_are_searched(client: AsyncClient, size: tuple[int
 
 async def test_only_matches_above_the_minimum_score_are_returned(
     client: AsyncClient,
-    gallery: dict[str, str],
+    positives: dict[str, dict],
     query_image: bytes,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

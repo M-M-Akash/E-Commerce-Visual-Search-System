@@ -2,7 +2,7 @@
 
     uv run python -m src.ml.export
 
-Full precision (fp32): embeddings match PyTorch, so the gallery needs no re-indexing.
+Full precision (fp32): embeddings match PyTorch, so products need no re-indexing.
 """
 
 import json

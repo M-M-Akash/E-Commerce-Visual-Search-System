@@ -1,15 +1,17 @@
 from collections.abc import AsyncIterator
+from uuid import UUID
 
 import numpy as np
 from PIL import Image
 from qdrant_client import AsyncQdrantClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.gallery import service as gallery_service
+from src.catalog import service as catalog_service
+from src.catalog.models import PositiveImage
 from src.ml.runner import InferenceRunner
 from src.ml.service import Detection, VisualSearchModels
 from src.search.config import search_settings
-from src.search.constants import OVERFETCH
+from src.search.constants import OVERFETCH, PHOTOS_PER_PRODUCT
 from src.search.schemas import (
     BoundingBox,
     DetectedBox,
@@ -20,6 +22,7 @@ from src.search.schemas import (
 )
 from src.storage.service import ObjectStorage
 from src.vector_store import service as vector_store_service
+from src.vector_store.service import VectorHit
 
 
 def _to_box(detection: Detection) -> DetectedBox:
@@ -41,34 +44,45 @@ async def _find_matches(
     session: AsyncSession,
     storage: ObjectStorage,
 ) -> list[list[Match]]:
-    """Gallery matches for each embedding, best first."""
+    """Matching products for each embedding, best first, each once with its best photo."""
     # One batched Qdrant round trip. Fetch a few extra so hits that Postgres filters out
     # below don't shrink the result list.
     hits_per_item = await vector_store_service.search_by_category(
-        qdrant, collection, embeddings, [d.category for d in detections], top_k + OVERFETCH
+        qdrant,
+        collection,
+        embeddings,
+        [d.category for d in detections],
+        top_k * PHOTOS_PER_PRODUCT + OVERFETCH,
     )
 
     # Postgres is the source of truth: only rows that are INDEXED right now are shown.
     # One query for all hits.
-    rows = await gallery_service.get_indexed_by_ids(
+    rows = await catalog_service.get_indexed_by_ids(
         session, (hit.image_id for hits in hits_per_item for hit in hits)
     )
 
-    return [
-        [
-            Match(
-                image_id=hit.image_id,
-                score=round(hit.score, 4),
-                category=row.category,
-                image_url=await storage.public_url(row.storage_key),
-                width=row.width,
-                height=row.height,
-            )
-            for hit in hits
-            if hit.score > search_settings.MIN_SCORE and (row := rows.get(hit.image_id)) is not None
-        ][:top_k]
-        for hits in hits_per_item
-    ]
+    results = []
+    for hits in hits_per_item:
+        best: dict[UUID, tuple[VectorHit, PositiveImage]] = {}  # product id → its best photo
+        for hit in hits:  # best first
+            row = rows.get(hit.image_id)
+            if row is not None and hit.score > search_settings.MIN_SCORE:
+                best.setdefault(row.product_id, (hit, row))
+        results.append(
+            [
+                Match(
+                    product_id=row.product_id,
+                    image_id=row.id,
+                    score=round(hit.score, 4),
+                    category=row.category,
+                    image_url=await storage.public_url(row.storage_key),
+                    width=row.width,
+                    height=row.height,
+                )
+                for hit, row in list(best.values())[:top_k]
+            ]
+        )
+    return results
 
 
 async def stream_matches(

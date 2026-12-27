@@ -14,7 +14,8 @@ class BoundingBox(CustomModel):
 
 
 class Match(CustomModel):
-    image_id: UUID = Field(description="Gallery image id (Qdrant point id)")
+    product_id: UUID
+    image_id: UUID = Field(description="The product photo that matched best")
     score: float = Field(description="Cosine similarity, higher is closer")
     category: str
     image_url: str

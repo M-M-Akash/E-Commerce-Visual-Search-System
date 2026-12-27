@@ -141,6 +141,16 @@ class ObjectStorage:
             Bucket=self.bucket, Key=key, Body=data, ContentType=content_type
         )
 
+    async def copy(self, source: str, target: str) -> None:
+        try:
+            await self._client.copy_object(
+                Bucket=self.bucket, Key=target, CopySource={"Bucket": self.bucket, "Key": source}
+            )
+        except ClientError as exc:
+            if _is_not_found(exc):
+                raise ObjectNotFound(source) from exc
+            raise
+
     async def delete(self, key: str) -> None:
         await self._client.delete_object(Bucket=self.bucket, Key=key)
 

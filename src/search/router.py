@@ -35,9 +35,9 @@ class NDJSONResponse(StreamingResponse):
 
 @router.post(
     "/stream",
-    summary="Search the gallery with a photo",
+    summary="Search the products with a photo",
     description=(
-        "Detects fashion items in the photo and returns the most similar gallery images within "
+        "Detects fashion items in the photo and returns the most similar products within "
         "each item's category. One JSON object per line, sent as ready: first `detections` "
         "(all boxes), then one `matches` per item, then `done`. A stream that ends without "
         "`done` failed partway."

@@ -1,17 +1,14 @@
 import logging
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
-from fastapi.staticfiles import StaticFiles
 
+from src.catalog.constants import Category
+from src.catalog.router import router as catalog_router
 from src.config import Environment, settings
 from src.database import engine
-from src.gallery.config import gallery_settings
-from src.gallery.constants import Category
-from src.gallery.router import router as gallery_router
 from src.health.router import router as health_router
 from src.indexing.config import indexing_settings
 from src.indexing.service import create_queue
@@ -31,12 +28,12 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Model loading takes seconds and blocks; keep it off the loop.
     app.state.models = await run_in_threadpool(VisualSearchModels, ml_settings)
-    # A detector label without a gallery category (or vice versa) would make search
+    # A detector label without a product category (or vice versa) would make search
     # silently return nothing for that item, so refuse to start instead.
     if set(app.state.models.categories) != set(Category):
         raise RuntimeError(
             f"Detector labels {sorted(app.state.models.categories)} != "
-            f"gallery categories {sorted(Category)}"
+            f"product categories {sorted(Category)}"
         )
     async with AsyncExitStack() as stack:
         app.state.inference_runner = InferenceRunner(max_workers=ml_settings.INFERENCE_WORKERS)
@@ -63,9 +60,5 @@ if settings.ENVIRONMENT not in SHOW_DOCS_IN:
 app = FastAPI(lifespan=lifespan, **app_kwargs)
 app.include_router(health_router)
 app.include_router(search_router)
-# Adding images has no login yet, so it is off unless GALLERY_API_ENABLED=true.
-if gallery_settings.API_ENABLED:
-    app.include_router(gallery_router)
-# Test page for uploads and search. Like the docs, never served in production.
-if gallery_settings.API_ENABLED and settings.ENVIRONMENT in SHOW_DOCS_IN:
-    app.mount("/ui", StaticFiles(directory=Path(__file__).parent / "web", html=True), name="ui")
+# No login yet: keep this port private. nginx forwards only /search to the public page.
+app.include_router(catalog_router)

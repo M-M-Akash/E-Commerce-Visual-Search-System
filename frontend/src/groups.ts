@@ -32,8 +32,8 @@ export function groupItems(items: Item[]): Group[] {
 function combine(a: Match[], b: Match[]): Match[] {
   const best = new Map<string, Match>();
   for (const match of [...a, ...b]) {
-    const seen = best.get(match.image_id);
-    if (!seen || match.score > seen.score) best.set(match.image_id, match);
+    const seen = best.get(match.product_id);
+    if (!seen || match.score > seen.score) best.set(match.product_id, match);
   }
   return [...best.values()].sort((x, y) => y.score - x.score).slice(0, TOP_K);
 }

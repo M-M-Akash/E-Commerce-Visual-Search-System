@@ -10,7 +10,7 @@ interface Props {
   onActive: (index: number | null) => void;
 }
 
-/** One detected item (or pair) and the closest products in the gallery. */
+/** One detected item (or pair) and the closest products. */
 export function ItemRow({ group, index, active, stopped, onActive }: Props) {
   return (
     <section
@@ -36,7 +36,7 @@ export function ItemRow({ group, index, active, stopped, onActive }: Props) {
           </ul>
         )
       ) : group.matches.length === 0 ? (
-        <p className="note">No close match in the gallery.</p>
+        <p className="note">No close match.</p>
       ) : (
         <ul className="products">
           {group.matches.map((match) => (

@@ -6,9 +6,9 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+from src.catalog import models as catalog_models  # noqa: F401  (registers tables)
 from src.config import settings
 from src.database import metadata
-from src.gallery import models as gallery_models  # noqa: F401  (registers tables)
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

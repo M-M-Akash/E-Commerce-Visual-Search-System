@@ -1,6 +1,6 @@
 # E-Commerce Visual Search System
 
-Photo in → detect fashion items → embed each crop → nearest gallery images per category.
+Photo in → detect fashion items → embed each crop → the most similar products per category.
 
 ![Searching with a photo: the items are boxed, then similar products appear row by row](media/demo.gif)
 
@@ -8,13 +8,15 @@ Photo in → detect fashion items → embed each crop → nearest gallery images
 
 ![Indexing pipeline, prediction pipeline and the planned training pipeline](media/architecture.svg)
 
-- **Indexing.** A new image goes straight to S3. A worker embeds it, writes the vector to Qdrant and
-  marks the row in PostgreSQL `indexed`.
+- **Indexing.** A product has a name, a category and two kinds of photo, which go straight to S3.
+  **Positives** (clean product photos) are embedded into Qdrant and shown in search. **Anchors**
+  (someone wearing it) are only searched for the item of the product's category, and its box is
+  stored. They never enter Qdrant.
 - **Prediction.** The query photo is searched item by item: detect, crop, embed, then nearest
   neighbours within the same category. There is no separate re-ranking model; results are only
   filtered (indexed rows, score above `SEARCH_MIN_SCORE`).
-- **Training (planned).** Keep newly added images as training data, fine-tune the encoder, and
-  re-index the gallery with the new model. None of this is implemented yet.
+- **Training (planned).** An anchor and a positive of the same product are a training pair. The pairs
+  are already stored; fine-tuning the encoder and re-indexing with it are not implemented yet.
 
 ## The models
 
@@ -71,25 +73,28 @@ cp .env.example .env                       # fill in the STORAGE_* values
 docker compose --profile app up -d --build
 ```
 
-Open the search page at <http://localhost:3000> (change the port with `WEB_PORT`). API docs are at
+Add products at <http://localhost:3001> and search at <http://localhost:3000>. API docs are at
 <http://localhost:8000/docs>. The first start downloads the models and converts them to ONNX, which
 takes a few minutes and about 1 GB of disk. Later starts reuse them.
 
 | Service | Job |
 |---|---|
-| `web` | nginx: the React page, forwarding only `/search` to the API |
+| `web` | nginx: the public search page (:3000) and the private products page (:3001) |
 | `api` | FastAPI: detection, embedding and search |
-| `worker` | Arq: indexes new gallery images |
+| `worker` | Arq: embeds positives, finds the product in anchors |
 | `models`, `migrate` | run once and exit: ONNX export, database migrations |
 | `qdrant`, `postgres`, `redis` | data |
 
 The search page limits each visitor to 10 searches a minute (bursts of 6) and 2 at a time, with 8
 in progress overall; extra requests get HTTP 429. Change the numbers in
-[frontend/nginx.conf](frontend/nginx.conf). 
+[frontend/nginx.conf](frontend/nginx.conf).
+
+> **The products page and the API have no login.** Anyone who can reach port 3001 or 8000 can add and
+> delete products. Both are published on `127.0.0.1` only; keep it that way on a server and reach
+> them through an SSH tunnel: `ssh -L 3001:localhost:3001 your-server`.
 
 <!-- All ports listen on `127.0.0.1` only. Before putting this on a server, add HTTPS in front of `web`
-and change the database password. To add images, set `GALLERY_API_ENABLED=true` in `.env`, run
-`docker compose --profile app up -d` and open <http://localhost:8000/ui/>. Stop everything with
+and change the database password. Stop everything with
 `docker compose --profile app down` (data is kept; `-v` deletes it). -->
 
 The image runs the models on the CPU. A GPU image is not set up yet.
@@ -109,27 +114,40 @@ uv run arq src.indexing.worker.WorkerSettings  # indexing worker (separate proce
 <!-- Stop the Docker `api` and `worker` first if they are running (`docker compose --profile app stop`),
 since they use the same ports and job queue. -->
 
-<!-- The gallery starts empty. S3 needs a bucket, access keys allowed to get, put and delete its
-objects, and, for uploads from the browser, a CORS rule allowing `POST` from your page's origin.
+S3 needs a bucket, access keys allowed to list it and to get, put and delete its objects, and this
+CORS rule (bucket → Permissions → CORS), because the browser uploads straight to S3:
 
-Only search is exposed by default. `GALLERY_API_ENABLED=true` in `.env` turns on `/gallery` and the
-`/ui` test page; they have no login yet, so use it only on your own machine. -->
+```json
+[
+  {
+    "AllowedOrigins": ["http://localhost:3001", "http://localhost:5173"],
+    "AllowedMethods": ["POST"],
+    "AllowedHeaders": ["*"]
+  }
+]
+```
 
 **CPU or GPU:** `ML_DEVICE` decides how the models run. `cpu` (default) serves ONNX models, so
 run `uv run python -m src.ml.export` once before the first start. `cuda` serves them with PyTorch
 and needs GPU builds of `torch` (the project pins CPU builds); that path is not yet tested.
 
-### Adding a gallery image
+### Adding a product
 
-1. `POST /gallery/images {"category": "bag", "content_type": "image/jpeg", "size_bytes": 58231}` → a `pending` row plus
-   a presigned upload (`url`, `fields`).
-2. The client POSTs a multipart form to `url`: all `fields`, then the file as `file`. Storage
-   enforces the key, content type and size limit; the API never touches the bytes.
-3. `POST /gallery/images/{id}/complete` → checks the object exists and queues an indexing job.
-4. The worker downloads, embeds (encoder only), upserts the Qdrant point, marks the row `indexed`.
-   Poll `GET /gallery/images/{id}`. A `failed` image can be re-queued by calling `complete` again.
+The products page does all of this. `{kind}` is `positives` or `anchors`.
 
-`DELETE /gallery/images/{id}` removes the point, the row, then the file.
+1. `POST /products {"name": "Canvas tote, cream", "category": "bag"}` → the product. Use one product per
+   colour. `GET /products` lists them, `GET /products/{id}` returns one with all its photos.
+2. `POST /products/{id}/{kind} {"content_type", "size_bytes", "sha256"}` → a `pending` photo plus a
+   presigned upload (`url`, `fields`). A photo that was already added gets a 409.
+3. The client POSTs a multipart form to `url`: all `fields`, then the file as `file`. S3 enforces the
+   key, type and size; the API never touches the bytes. Files are stored as
+   `positive/<category>/<id>.jpg` and `anchor/<category>/<id>.jpg`.
+4. `POST /products/{id}/{kind}/{photo_id}/complete` → queues the job. The photo becomes `indexed`
+   (positive), `ready` (anchor, with its `box`) or `failed` with the reason in `error`. Calling it
+   again retries a failed photo.
+
+`PATCH /products/{id}` changes the name or category. `DELETE /products/{id}` removes the vectors, the
+photos, the product and the files; `DELETE /products/{id}/{kind}/{photo_id}` removes one photo.
 
 ```shell
 curl -N -F "image=@media/query_image1.png;type=image/png" "localhost:8000/search/stream?top_k=5"
@@ -148,16 +166,16 @@ New migration: change a model, then `uv run alembic revision --autogenerate -m "
 read the generated file, and `uv run alembic upgrade head`. `uv run alembic check` shows drift.
 Lint: `uv run ruff check --fix src tests && uv run ruff format src tests`.
 
-## Search page (React)
+## Web pages (React)
 
-The page shows the detected boxes first, then fills in matches item by item, using
+The search page shows the detected boxes first, then fills in matches item by item, using
 `POST /search/stream` (one JSON object per line: boxes, then matches per item, then `done`).
 Only matches scoring above `SEARCH_MIN_SCORE` (default 0.3) are returned.
 
 ```shell
 cd frontend
 npm install            # first time only; needs Node 22 or newer
-npm run dev            # http://localhost:5173, with the API running on :8000
+npm run dev            # http://localhost:5173 (search) and /products.html, with the API on :8000
 npm test
 npm run build          # static files in frontend/dist, for nginx to serve
 ```
@@ -170,8 +188,9 @@ npm run build          # static files in frontend/dist, for nginx to serve
 | `src/vector_store/` | Async Qdrant client, collection + payload index setup, batched filtered search |
 | `src/search/` | `POST /search/stream`, upload validation, response shaping |
 | `src/storage/` | S3 client: presigned upload/GET, head, download, delete (AWS S3 or any S3-compatible) |
-| `src/indexing/` | Arq queue, `index_image` job, `sweep` cron, worker settings |
-| `src/gallery/` | `gallery_image` table (source of truth), `GET /gallery/images`, `/gallery/stats` |
+| `src/indexing/` | Arq queue, `index_positive` and `process_anchor` jobs, `sweep` cron, worker settings |
+| `src/catalog/` | `product`, `positive_image`, `anchor_image` tables (source of truth), `/products` endpoints |
+| `frontend/` | Search page (`index.html`), products page (`products.html`), nginx config |
 | `src/database.py` | Async engine/session, naming conventions |
 | `migrations/` | Alembic (async template), files named `YYYY-MM-DD_slug.py` |
 
@@ -180,12 +199,12 @@ npm run build          # static files in frontend/dist, for nginx to serve
 - **Inference concurrency.** Models run on a dedicated pool of `ML_INFERENCE_WORKERS` threads,
   not Starlette's 40-thread default pool. Torch already uses every core for one forward pass,
   so more concurrent passes only add contention. Scale with more processes/replicas.
-- **Qdrant point = gallery image.** Point id is the gallery image UUID; payload holds only
+- **Qdrant point = one positive.** Point id is the `positive_image` UUID; payload holds only
   filter/display fields (`category`, `storage_key`). Never image bytes or full URLs.
 - **Postgres is the source of truth, Qdrant is a derived index.** Search asks Qdrant for
-  `top_k + 5` neighbours, then keeps only ids whose row is `indexed`, in one query. Hiding an
-  image is a status change; Qdrant can be rebuilt from the table.
-- **Indexing is a state machine** (`pending → processing → indexed | failed`). Each transition
+  extra neighbours, keeps only ids whose row is `indexed`, and shows each product once with its
+  best photo. Hiding a photo is a status change; Qdrant can be rebuilt from the table.
+- **Processing is a state machine** (`pending → processing → indexed | ready | failed`). Each transition
   is one conditional `UPDATE`, so the API, workers and sweeper can't race a row into a bad state.
   Bad files fail at once; storage/Qdrant hiccups retry `INDEXING_MAX_TRIES` times with backoff.
   The `sweep` cron (every 5 min) re-queues jobs whose worker died and deletes uploads that were
@@ -193,7 +212,11 @@ npm run build          # static files in frontend/dist, for nginx to serve
 - **Object storage**: AWS S3. On AWS hosting, leave the keys unset and use an IAM role; set
   `STORAGE_CDN_BASE_URL` to serve images through a CDN instead of presigned URLs. Browser uploads
   need a bucket CORS rule allowing `POST` from your web origin.
+- **Duplicates** are found by the SHA-256 of the file, so renaming doesn't hide them. A positive can be
+  added once; an anchor once per product, because one outfit photo can serve several products.
+- **Changing a category** re-queues the product's photos: the jobs move the files to the new folder,
+  update Qdrant and find the anchor's item again. Photos are hidden from search meanwhile.
 - **Categories** are a `StrEnum` stored as VARCHAR + CHECK. The app refuses to start if the
   detector's labels and `Category` differ.
-- **One transform for the gallery.** Uploads are embedded by the same encoder and transform as
-  query crops. If you change the model or transform, every gallery image must be re-indexed.
+- **One transform for everything.** Uploads are embedded by the same encoder and transform as
+  query crops. If you change the model or transform, every positive must be re-indexed.

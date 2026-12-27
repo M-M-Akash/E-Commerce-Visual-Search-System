@@ -11,7 +11,6 @@ TEST_DATABASE_URL = os.environ.get(
 # Storage is the real bucket from .env. Tests only delete the files they create.
 os.environ |= {
     "ENVIRONMENT": "testing",
-    "GALLERY_API_ENABLED": "true",  # the suite adds images through the API
     "DATABASE_URL": TEST_DATABASE_URL,
     "QDRANT_COLLECTION": "products_test",
     "SEARCH_MIN_SCORE": "-1",  # tests see every match unless they set a minimum
@@ -32,14 +31,15 @@ from httpx import ASGITransport, AsyncClient  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
 
+from src.catalog.models import AnchorImage, PositiveImage  # noqa: E402
 from src.database import SessionFactory  # noqa: E402
-from src.gallery.models import GalleryImage  # noqa: E402
 from src.indexing.config import indexing_settings  # noqa: E402
 from src.indexing.service import redis_settings  # noqa: E402
 from src.indexing.worker import WorkerSettings  # noqa: E402
 from src.main import app  # noqa: E402
 from src.vector_store.client import ensure_collection  # noqa: E402
 from src.vector_store.config import qdrant_settings  # noqa: E402
+from tests.helpers import add_photo, create_product  # noqa: E402
 
 FIXTURES = Path("tests/fixtures")
 
@@ -88,8 +88,9 @@ async def client(database: None) -> AsyncIterator[AsyncClient]:
             yield ac
         # Don't leave this run's files in the bucket.
         async with SessionFactory() as session:
-            for key in await session.scalars(select(GalleryImage.storage_key)):
-                await app.state.storage.delete(key)
+            for model in (PositiveImage, AnchorImage):
+                for key in await session.scalars(select(model.storage_key)):
+                    await app.state.storage.delete(key)
 
 
 @pytest.fixture(scope="session")
@@ -130,25 +131,19 @@ def run_worker(client: AsyncClient) -> Callable[[], Awaitable[Worker]]:
 
 
 @pytest.fixture(scope="session")
-async def gallery(client: AsyncClient, http: httpx.AsyncClient) -> dict[str, str]:
-    """Add tests/fixtures/*.jpg (named <category>_<n>.jpg) through the real flow:
-    create → presigned upload → complete → worker. Returns {file name: image id}."""
-    ids: dict[str, str] = {}
+async def positives(client: AsyncClient, http: httpx.AsyncClient) -> dict[str, dict]:
+    """Add tests/fixtures/*.jpg (named <category>_<n>.jpg) through the real flow, one product
+    each: create → presigned upload → complete → worker. Returns {file name: photo}."""
+    photos: dict[str, dict] = {}
     paths = await asyncio.to_thread(lambda: sorted(FIXTURES.glob("*.jpg")))
     for path in paths:
+        product = await create_product(client, path.stem.split("_")[0], name=path.stem)
         data = await asyncio.to_thread(path.read_bytes)
-        category = path.stem.split("_")[0]
-        created = await client.post(
-            "/gallery/images",
-            json={"category": category, "content_type": "image/jpeg", "size_bytes": len(data)},
-        )
-        upload = created.json()["upload"]
-        posted = await http.post(
-            upload["url"], data=upload["fields"], files={"file": (path.name, data, "image/jpeg")}
-        )
-        assert posted.status_code == 204, posted.text
-        ids[path.name] = created.json()["image"]["id"]
-        completed = await client.post(f"/gallery/images/{ids[path.name]}/complete")
-        assert completed.status_code == 202, completed.text
+        photos[path.name] = await add_photo(client, http, product, "positives", data)
     await _run_worker()
-    return ids
+    return photos
+
+
+@pytest.fixture(scope="session")
+def query_image() -> bytes:
+    return Path("media/query_image1.png").read_bytes()

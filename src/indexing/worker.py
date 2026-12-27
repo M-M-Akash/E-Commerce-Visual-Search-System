@@ -2,8 +2,8 @@
 
     uv run arq src.indexing.worker.WorkerSettings
 
-It loads only the encoder (no detector), embeds uploaded gallery images and writes them
-to Qdrant. Scale by running more worker processes.
+It embeds positives and writes them to Qdrant, and finds the product in anchors. Scale by
+running more worker processes.
 """
 
 import asyncio
@@ -13,11 +13,12 @@ from typing import Any
 
 from arq import cron, func
 
+from src.catalog.constants import PhotoKind
 from src.database import engine
 from src.indexing.config import indexing_settings
-from src.indexing.constants import INDEX_IMAGE_TASK
+from src.indexing.constants import PHOTO_TASKS
 from src.indexing.service import redis_settings
-from src.indexing.tasks import index_image, sweep
+from src.indexing.tasks import index_positive, process_anchor, sweep
 from src.ml.config import ml_settings
 from src.ml.runner import InferenceRunner
 from src.ml.service import VisualSearchModels
@@ -37,7 +38,7 @@ logging.getLogger("src").setLevel(logging.INFO)
 async def startup(ctx: dict[str, Any]) -> None:
     stack = AsyncExitStack()
     ctx["exit_stack"] = stack
-    ctx["models"] = await asyncio.to_thread(VisualSearchModels, ml_settings, load_detector=False)
+    ctx["models"] = await asyncio.to_thread(VisualSearchModels, ml_settings)
     ctx["runner"] = InferenceRunner(max_workers=1)
     stack.callback(ctx["runner"].shutdown)
     ctx["qdrant"] = create_client(qdrant_settings)
@@ -54,10 +55,14 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 class WorkerSettings:
     functions = [
         func(
-            index_image,
-            name=INDEX_IMAGE_TASK,
+            task,
+            name=PHOTO_TASKS[kind],
             max_tries=indexing_settings.MAX_TRIES,
             timeout=indexing_settings.JOB_TIMEOUT_SECONDS,
+        )
+        for kind, task in (
+            (PhotoKind.POSITIVES, index_positive),
+            (PhotoKind.ANCHORS, process_anchor),
         )
     ]
     cron_jobs = [cron(sweep, minute=set(range(0, 60, 5)), run_at_startup=True)]
