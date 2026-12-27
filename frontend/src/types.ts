@@ -14,8 +14,8 @@ export interface DetectedBox {
 }
 
 export interface Match {
-  product_id: string;
-  image_id: string; // the product's best matching photo
+  product_id: number;
+  image_id: number; // the product's positive image
   score: number; // cosine similarity, higher is closer
   category: string;
   image_url: string;

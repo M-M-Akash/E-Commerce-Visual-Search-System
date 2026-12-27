@@ -8,14 +8,13 @@ Photo in → detect fashion items → embed each crop → the most similar produ
 
 ![Indexing pipeline, prediction pipeline and the planned training pipeline](media/architecture.svg)
 
-- **Indexing.** A product has a name, a category and two kinds of photo, which go straight to S3.
-  **Positives** (clean product photos) are embedded into Qdrant and shown in search. **Anchors**
-  (someone wearing it) are only searched for the item of the product's category, and its box is
-  stored. They never enter Qdrant.
+- **Indexing.** A product has a name, a category and exactly two photos, which go straight to S3.
+  The **positive** (a clean product photo) is embedded into Qdrant and shown in search. The
+  **anchor** (the same item being worn, already cropped to it) is only stored, for training.
 - **Prediction.** The query photo is searched item by item: detect, crop, embed, then nearest
   neighbours within the same category. There is no separate re-ranking model; results are only
   filtered (indexed rows, score above `SEARCH_MIN_SCORE`).
-- **Training (planned).** An anchor and a positive of the same product are a training pair. The pairs
+- **Training (planned).** The anchor and the positive of a product are a training pair. The pairs
   are already stored; fine-tuning the encoder and re-indexing with it are not implemented yet.
 
 ## The models
@@ -81,7 +80,7 @@ takes a few minutes and about 1 GB of disk. Later starts reuse them.
 |---|---|
 | `web` | nginx: the public search page (:3000) and the private products page (:3001) |
 | `api` | FastAPI: detection, embedding and search |
-| `worker` | Arq: embeds positives, finds the product in anchors |
+| `worker` | Arq: embeds positives (needs no detector) |
 | `models`, `migrate` | run once and exit: ONNX export, database migrations |
 | `qdrant`, `postgres`, `redis` | data |
 
@@ -133,21 +132,24 @@ and needs GPU builds of `torch` (the project pins CPU builds); that path is not 
 
 ### Adding a product
 
-The products page does all of this. `{kind}` is `positives` or `anchors`.
+The products page does all of this. `{kind}` is `positive` or `anchor`.
 
 1. `POST /products {"name": "Canvas tote, cream", "category": "bag"}` → the product. Use one product per
-   colour. `GET /products` lists them, `GET /products/{id}` returns one with all its photos.
-2. `POST /products/{id}/{kind} {"content_type", "size_bytes", "sha256"}` → a `pending` photo plus a
-   presigned upload (`url`, `fields`). A photo that was already added gets a 409.
+   colour. `GET /products` lists them, `GET /products/{id}` returns one. Both include the photos.
+2. `POST /products/{id}/{kind} {"content_type", "size_bytes", "sha256"}` → a photo row plus a
+   presigned upload (`url`, `fields`). It answers 409 if the product already has that photo, or if
+   another product uses the same file.
 3. The client POSTs a multipart form to `url`: all `fields`, then the file as `file`. S3 enforces the
    key, type and size; the API never touches the bytes. Files are stored as
-   `positive/<category>/<id>.jpg` and `anchor/<category>/<id>.jpg`.
-4. `POST /products/{id}/{kind}/{photo_id}/complete` → queues the job. The photo becomes `indexed`
-   (positive), `ready` (anchor, with its `box`) or `failed` with the reason in `error`. Calling it
-   again retries a failed photo.
+   `positive/<category>/<sha256>.jpg` and `anchor/<category>/<sha256>.jpg`.
+4. `POST /products/{id}/{kind}/complete` → confirms the upload. That finishes an anchor. A positive is
+   queued and becomes `indexed`, or `failed` with the reason in `error`; calling it again retries it.
 
-`PATCH /products/{id}` changes the name or category. `DELETE /products/{id}` removes the vectors, the
-photos, the product and the files; `DELETE /products/{id}/{kind}/{photo_id}` removes one photo.
+Upload anchors **already cropped to the item**: search embeds the crop of each detected item, so
+training should see crops too.
+
+`PATCH /products/{id}` changes the name or category. `DELETE /products/{id}` removes the vector, the
+photos, the product and the files; `DELETE /products/{id}/{kind}` removes one photo, to replace it.
 
 ```shell
 curl -N -F "image=@media/query_image1.png;type=image/png" "localhost:8000/search/stream?top_k=5"
@@ -188,7 +190,7 @@ npm run build          # static files in frontend/dist, for nginx to serve
 | `src/vector_store/` | Async Qdrant client, collection + payload index setup, batched filtered search |
 | `src/search/` | `POST /search/stream`, upload validation, response shaping |
 | `src/storage/` | S3 client: presigned upload/GET, head, download, delete (AWS S3 or any S3-compatible) |
-| `src/indexing/` | Arq queue, `index_positive` and `process_anchor` jobs, `sweep` cron, worker settings |
+| `src/indexing/` | Arq queue, `index_positive` job, `sweep` cron, worker settings |
 | `src/catalog/` | `product`, `positive_image`, `anchor_image` tables (source of truth), `/products` endpoints |
 | `frontend/` | Search page (`index.html`), products page (`products.html`), nginx config |
 | `src/database.py` | Async engine/session, naming conventions |
@@ -199,12 +201,12 @@ npm run build          # static files in frontend/dist, for nginx to serve
 - **Inference concurrency.** Models run on a dedicated pool of `ML_INFERENCE_WORKERS` threads,
   not Starlette's 40-thread default pool. Torch already uses every core for one forward pass,
   so more concurrent passes only add contention. Scale with more processes/replicas.
-- **Qdrant point = one positive.** Point id is the `positive_image` UUID; payload holds only
+- **Qdrant point = one positive.** Point id is the `positive_image` id; payload holds only
   filter/display fields (`category`, `storage_key`). Never image bytes or full URLs.
 - **Postgres is the source of truth, Qdrant is a derived index.** Search asks Qdrant for
-  extra neighbours, keeps only ids whose row is `indexed`, and shows each product once with its
-  best photo. Hiding a photo is a status change; Qdrant can be rebuilt from the table.
-- **Processing is a state machine** (`pending → processing → indexed | ready | failed`). Each transition
+  extra neighbours and keeps only ids whose row is `indexed`. Hiding a photo is a status change;
+  Qdrant can be rebuilt from the table.
+- **A positive is a state machine** (`pending → processing → indexed | failed`). Each transition
   is one conditional `UPDATE`, so the API, workers and sweeper can't race a row into a bad state.
   Bad files fail at once; storage/Qdrant hiccups retry `INDEXING_MAX_TRIES` times with backoff.
   The `sweep` cron (every 5 min) re-queues jobs whose worker died and deletes uploads that were
@@ -212,10 +214,12 @@ npm run build          # static files in frontend/dist, for nginx to serve
 - **Object storage**: AWS S3. On AWS hosting, leave the keys unset and use an IAM role; set
   `STORAGE_CDN_BASE_URL` to serve images through a CDN instead of presigned URLs. Browser uploads
   need a bucket CORS rule allowing `POST` from your web origin.
-- **Duplicates** are found by the SHA-256 of the file, so renaming doesn't hide them. A positive can be
-  added once; an anchor once per product, because one outfit photo can serve several products.
-- **Changing a category** re-queues the product's photos: the jobs move the files to the new folder,
-  update Qdrant and find the anchor's item again. Photos are hidden from search meanwhile.
+- **Duplicates** are found by the SHA-256 of the file, so renaming doesn't hide them. A file can be
+  the positive of one product and the anchor of one product.
+- **File names are content hashes**, so the same photo always gets the same name. A file is deleted
+  before its row's deletion is committed; a late delete could hit a copy that was just added again.
+- **Changing a category** moves both files to the new folder and updates the Qdrant payload. Nothing
+  is embedded again, because the vector doesn't depend on the category.
 - **Categories** are a `StrEnum` stored as VARCHAR + CHECK. The app refuses to start if the
   detector's labels and `Category` differ.
 - **One transform for everything.** Uploads are embedded by the same encoder and transform as

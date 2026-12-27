@@ -4,10 +4,10 @@ import { ACCEPTED } from "./upload";
 
 interface Props {
   categories: string[];
-  onAdded: (product: Product, files: Record<Kind, File[]>) => void;
+  onAdded: (product: Product, files: Record<Kind, File>) => void;
 }
 
-const NOTHING: Record<Kind, File[]> = { positives: [], anchors: [] };
+const NOTHING: Record<Kind, File | null> = { positive: null, anchor: null };
 
 export function AddProduct({ categories, onAdded }: Props) {
   const [name, setName] = useState("");
@@ -18,11 +18,12 @@ export function AddProduct({ categories, onAdded }: Props) {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!files.positives.length) return setError("Choose at least one product photo.");
+    const { positive, anchor } = files;
+    if (!positive || !anchor) return setError("Choose both a positive and an anchor image.");
     setSaving(true);
     setError(null);
     try {
-      onAdded(await createProduct(name, category), files);
+      onAdded(await createProduct(name, category), { positive, anchor });
       setName("");
       setFiles(NOTHING); // the category stays: products often come in batches of one kind
     } catch (failure) {
@@ -31,25 +32,24 @@ export function AddProduct({ categories, onAdded }: Props) {
     setSaving(false);
   };
 
-  const photos = (kind: Kind, title: string, hint: string) => (
+  const photo = (kind: Kind, title: string, hint: string) => (
     <div className="photos-field">
       <h3>{title}</h3>
       <p className="note">{hint}</p>
       <label className="pick quiet">
-        {files[kind].length ? `${files[kind].length} chosen. Change` : "Choose photos"}
+        {files[kind] ? "Change photo" : "Choose photo"}
         <input
           type="file"
-          multiple
           accept={ACCEPTED.join()}
           aria-label={title}
           onChange={(event) => {
-            const chosen = [...(event.target.files ?? [])];
-            event.target.value = ""; // so the same files can be chosen again
-            if (chosen.length) setFiles((previous) => ({ ...previous, [kind]: chosen }));
+            const chosen = event.target.files?.[0];
+            event.target.value = ""; // so the same file can be chosen again
+            if (chosen) setFiles((previous) => ({ ...previous, [kind]: chosen }));
           }}
         />
       </label>
-      {files[kind].length > 0 && <p className="names">{files[kind].map((file) => file.name).join(", ")}</p>}
+      {files[kind] && <p className="names">{files[kind].name}</p>}
     </div>
   );
 
@@ -67,8 +67,8 @@ export function AddProduct({ categories, onAdded }: Props) {
           {categories.map((name) => <option key={name}>{name}</option>)}
         </select>
       </label>
-      {photos("positives", "Positive images", "Clean product photos of one colour. Shown in search.")}
-      {photos("anchors", "Anchor images", "Someone wearing or carrying it. Optional, never shown in search.")}
+      {photo("positive", "Positive image", "A clean product photo. Shown in search.")}
+      {photo("anchor", "Anchor image", "The same item being worn, already cropped to the item. Only used for training.")}
       <div className="submit">
         <button className="pick" disabled={saving}>{saving ? "Adding" : "Add product"}</button>
         {error && <p className="error" role="alert">{error}</p>}

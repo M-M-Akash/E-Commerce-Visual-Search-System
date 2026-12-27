@@ -139,7 +139,7 @@ async def positives(client: AsyncClient, http: httpx.AsyncClient) -> dict[str, d
     for path in paths:
         product = await create_product(client, path.stem.split("_")[0], name=path.stem)
         data = await asyncio.to_thread(path.read_bytes)
-        photos[path.name] = await add_photo(client, http, product, "positives", data)
+        photos[path.name] = await add_photo(client, http, product, "positive", data)
     await _run_worker()
     return photos
 

@@ -26,7 +26,6 @@ h3 { margin: 0; font-size: 1rem; }
 .product header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
 .product h2 { text-transform: none; font-size: 1.125rem; overflow-wrap: anywhere; }
 .product .error { margin: 12px 0 0; }
-.cover { width: 64px; height: 64px; object-fit: contain; border: 1px solid var(--line); border-radius: 6px; background: var(--backdrop); }
 .about, .edit { flex: 1 1 260px; min-width: 0; }
 .about p { margin: 0; color: var(--muted); }
 .category { text-transform: capitalize; }
@@ -35,23 +34,15 @@ h3 { margin: 0; font-size: 1rem; }
 .edit .pick { padding: 10px 16px; }
 .actions { display: flex; gap: 16px; }
 
-.kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 32px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
-.photos { list-style: none; margin: 10px 0 14px; padding: 0; display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
-.photos li { font-size: 0.875rem; max-width: 100%; }
-.photos p { margin: 6px 0 0; max-width: 220px; }
-.photos .text { margin-right: 12px; }
-.frame { width: 132px; height: 132px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--backdrop); }
-.frame img { width: 100%; height: 100%; object-fit: contain; }
-.anchor { display: flex; gap: 8px; align-items: flex-start; }
-.boxed { position: relative; }
-.boxed img { display: block; height: 180px; border-radius: 6px; }
-.boxed span { position: absolute; border: 3px solid #2443d6; border-radius: 3px; box-shadow: 0 0 0 1px #fff, inset 0 0 0 1px #fff; }
-.crop { position: relative; height: 180px; max-width: 180px; overflow: hidden; border-radius: 6px; border: 1px solid var(--line); }
-.crop img { position: absolute; max-width: none; }
-.upload { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-bottom: 8px; font-size: 0.875rem; overflow-wrap: anywhere; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 32px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 0.875rem; }
+.pair p { margin: 6px 0; }
+.pair .text { margin-right: 12px; }
+.frame { width: 200px; max-width: 100%; aspect-ratio: 1; margin-top: 10px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--backdrop); }
+.frame img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.upload { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-top: 10px; font-size: 0.875rem; overflow-wrap: anywhere; }
 .upload progress { flex: 1 1 100px; accent-color: #2443d6; }
 .pages { display: flex; justify-content: center; gap: 24px; align-items: center; margin-top: 24px; }
 
 @media (max-width: 760px) {
-  .add, .kinds { grid-template-columns: minmax(0, 1fr); }
+  .add { grid-template-columns: minmax(0, 1fr); }
 }

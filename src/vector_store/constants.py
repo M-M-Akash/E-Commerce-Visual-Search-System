@@ -2,7 +2,7 @@ from enum import StrEnum
 
 
 class PayloadKey(StrEnum):
-    """Fields stored on each Qdrant point. The point id is the positive_image UUID."""
+    """Fields stored on each Qdrant point. The point id is the positive_image id."""
 
     CATEGORY = "category"
     # Object key in image storage (local dir now, S3 later). Never a URL: URLs are

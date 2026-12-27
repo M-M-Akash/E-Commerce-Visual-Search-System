@@ -1,17 +1,15 @@
 from datetime import datetime
 from enum import StrEnum
-from uuid import UUID, uuid4
 
 from sqlalchemy import (
     BigInteger,
     DateTime,
     Enum,
-    Float,
     ForeignKey,
+    Identity,
     Integer,
     String,
     Text,
-    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -33,41 +31,36 @@ def _str_enum(enum_cls: type[StrEnum], name: str) -> Enum:
 
 
 class Product(TimestampMixin, Base):
-    """One colour of one item. Any anchor and any positive of the same product are a
-    training pair. When vendors get accounts, `vendor_id` goes here."""
+    """One colour of one item, with one positive and one anchor: a training pair. When vendors
+    get accounts, `vendor_id` goes here."""
 
     __tablename__ = "product"
 
-    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
     category: Mapped[Category] = mapped_column(_str_enum(Category, "category"), index=True)
 
 
 class PhotoMixin(TimestampMixin):
-    """Columns shared by both kinds of photo."""
+    """Columns shared by both kinds of photo (`sort_order`: listed first in the tables)."""
 
-    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
-    product_id: Mapped[UUID] = mapped_column(
-        ForeignKey("product.id", ondelete="CASCADE"), index=True
+    id: Mapped[int] = mapped_column(
+        BigInteger, Identity(always=True), primary_key=True, sort_order=-1
+    )
+    # Unique: a product has at most one photo of each kind, so its pair is never ambiguous.
+    product_id: Mapped[int] = mapped_column(
+        ForeignKey("product.id", ondelete="CASCADE"), unique=True, sort_order=-1
     )
     # Always a copy of the product's category; changed only together with it.
-    category: Mapped[Category] = mapped_column(_str_enum(Category, "category"), index=True)
-    storage_key: Mapped[str] = mapped_column(String(512), unique=True)
-    # Of the file's content, so the same photo is recognised under any file name.
-    sha256: Mapped[str] = mapped_column(String(64))
-    status: Mapped[PhotoStatus] = mapped_column(
-        _str_enum(PhotoStatus, "status"),
-        default=PhotoStatus.PENDING,
-        server_default=PhotoStatus.PENDING.value,
-        index=True,
+    category: Mapped[Category] = mapped_column(
+        _str_enum(Category, "category"), index=True, sort_order=-1
     )
-
-    content_type: Mapped[str] = mapped_column(String(64))
-    size_bytes: Mapped[int | None] = mapped_column(BigInteger)  # null until uploaded
-    width: Mapped[int | None] = mapped_column(Integer)
-    height: Mapped[int | None] = mapped_column(Integer)
-    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-    error: Mapped[str | None] = mapped_column(Text)  # why it failed, shown to the uploader
+    storage_key: Mapped[str] = mapped_column(String(512), unique=True, sort_order=-1)
+    # Of the file's content, so the same photo is recognised under any file name. Also its
+    # name in the bucket. Positives: unique per vendor once vendors exist.
+    sha256: Mapped[str] = mapped_column(String(64), unique=True, sort_order=-1)
+    content_type: Mapped[str] = mapped_column(String(64), sort_order=-1)
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger, sort_order=-1)  # null until uploaded
 
 
 class PositiveImage(PhotoMixin, Base):
@@ -75,31 +68,24 @@ class PositiveImage(PhotoMixin, Base):
     and can be rebuilt from this table."""
 
     __tablename__ = "positive_image"
-    __table_args__ = (UniqueConstraint("sha256"),)  # per vendor once vendors exist
 
+    status: Mapped[PhotoStatus] = mapped_column(
+        _str_enum(PhotoStatus, "status"),
+        default=PhotoStatus.PENDING,
+        server_default=PhotoStatus.PENDING.value,
+        index=True,
+    )
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    error: Mapped[str | None] = mapped_column(Text)  # why it failed, shown to the uploader
     # Which encoder produced the vector, so a model upgrade can find stale rows.
     embedding_model: Mapped[str | None] = mapped_column(String(255))
     indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AnchorImage(PhotoMixin, Base):
-    """Someone wearing the product. Never in Qdrant. The anchor for training is the part
-    inside the box: the detected item whose category is the product's."""
+    """The product as worn, already cropped to the item. Stored whole for training, never
+    processed and never in Qdrant. Usable once `size_bytes` is set."""
 
     __tablename__ = "anchor_image"
-    # Not unique on its own: one outfit photo can be an anchor for a top, a bag and shoes.
-    __table_args__ = (
-        UniqueConstraint("product_id", "sha256", name="anchor_image_product_id_sha256_key"),
-    )
-
-    # In pixels of the photo (after applying its EXIF rotation); null until READY.
-    box_x1: Mapped[float | None] = mapped_column(Float)
-    box_y1: Mapped[float | None] = mapped_column(Float)
-    box_x2: Mapped[float | None] = mapped_column(Float)
-    box_y2: Mapped[float | None] = mapped_column(Float)
-
-    @property
-    def box(self) -> dict[str, float] | None:
-        if self.box_x1 is None:
-            return None
-        return {"x1": self.box_x1, "y1": self.box_y1, "x2": self.box_x2, "y2": self.box_y2}

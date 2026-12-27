@@ -72,7 +72,7 @@ async def add_photo(
     data: bytes,
     content_type: str = "image/jpeg",
 ) -> dict:
-    """Upload and complete; the job is queued but not run."""
+    """Upload and complete. A positive's job is queued but not run."""
     created = await start_photo(client, product, kind, data, content_type)
     sent = await send_to_storage(http, created, data, content_type)
     assert sent.status_code == 204, sent.text
@@ -82,12 +82,13 @@ async def add_photo(
 
 
 def photo_url(photo: dict, kind: str) -> str:
-    return f"/products/{photo['product_id']}/{kind}/{photo['id']}"
+    return f"/products/{photo['product_id']}/{kind}"
 
 
 async def get_photo(client: AsyncClient, photo: dict, kind: str) -> dict:
     """The photo as it is now. Fails if it no longer exists."""
     resp = await client.get(f"/products/{photo['product_id']}")
     assert resp.status_code == 200, resp.text
-    [found] = [p for p in resp.json()[kind] if p["id"] == photo["id"]]
+    found = resp.json()[kind]
+    assert found and found["id"] == photo["id"]
     return found

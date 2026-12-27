@@ -5,7 +5,7 @@
 <text x="266" y="53" font-size="15" font-weight="700" fill="#8a8a8a" text-anchor="start">Training pipeline (planned, not built yet)</text>
 <rect x="270" y="74" width="180" height="80" rx="8" fill="#f0f0f0" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="6 4"/>
 <text x="360.0" y="103.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Training pairs</text>
-<text x="360.0" y="120.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">anchor crop + positive</text>
+<text x="360.0" y="120.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">anchor + positive</text>
 <text x="360.0" y="137.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">of the same product</text>
 <rect x="500" y="74" width="180" height="80" rx="8" fill="#f0f0f0" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="6 4"/>
 <text x="590.0" y="103.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Train / fine-tune</text>
@@ -29,15 +29,15 @@
 <rect x="40" y="280" width="180" height="80" rx="8" fill="#fff" stroke="#555" stroke-width="1.5"/>
 <text x="130.0" y="309.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">New product</text>
 <text x="130.0" y="326.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">name, category,</text>
-<text x="130.0" y="343.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">positives + anchors</text>
+<text x="130.0" y="343.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">positive + anchor</text>
 <rect x="270" y="280" width="180" height="80" rx="8" fill="#fdf0df" stroke="#c27c1c" stroke-width="1.5"/>
 <text x="360.0" y="309.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Object storage</text>
 <text x="360.0" y="326.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">AWS S3: positive/ and</text>
 <text x="360.0" y="343.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">anchor/, by category</text>
 <rect x="500" y="280" width="180" height="80" rx="8" fill="#eaf1fb" stroke="#3b6fb6" stroke-width="1.5"/>
 <text x="590.0" y="309.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Indexing worker</text>
-<text x="590.0" y="326.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">positives: embed</text>
-<text x="590.0" y="343.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">anchors: detect + box</text>
+<text x="590.0" y="326.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">embeds the positive</text>
+<text x="590.0" y="343.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">(anchor: stored only)</text>
 <rect x="730" y="280" width="180" height="80" rx="8" fill="#fbe9ee" stroke="#b8405e" stroke-width="1.5"/>
 <text x="820.0" y="309.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Qdrant index</text>
 <text x="820.0" y="326.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">positives only: 128-d</text>
@@ -54,7 +54,7 @@
 <path d="M680 320H730" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
 <text x="705" y="310" font-size="12" font-weight="400" fill="#1a1a1a" text-anchor="middle">upsert</text>
 <path d="M630.0 280V256H1050.0V280" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
-<text x="930" y="250" font-size="12" font-weight="400" fill="#1a1a1a" text-anchor="middle">status, anchor boxes</text>
+<text x="930" y="250" font-size="12" font-weight="400" fill="#1a1a1a" text-anchor="middle">status</text>
 <path d="M360.0 280V154" fill="none" stroke="#333" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a)"/>
 <text x="368.0" y="196" font-size="12" font-weight="400" fill="#666" text-anchor="start">read pairs</text>
 <rect x="20" y="446" width="1150" height="176" rx="12" fill="none" stroke="#555" stroke-width="1.5" stroke-dasharray="7 5"/>

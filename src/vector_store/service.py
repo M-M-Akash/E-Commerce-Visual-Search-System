@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from uuid import UUID
 
 import numpy as np
 from qdrant_client import AsyncQdrantClient, models
@@ -9,7 +8,7 @@ from src.vector_store.constants import PayloadKey
 
 @dataclass(frozen=True, slots=True)
 class VectorHit:
-    image_id: UUID
+    image_id: int
     score: float
     category: str
     storage_key: str
@@ -53,7 +52,7 @@ async def search_by_category(
     return [
         [
             VectorHit(
-                image_id=UUID(str(point.id)),
+                image_id=int(point.id),
                 score=point.score,
                 category=point.payload[PayloadKey.CATEGORY],
                 storage_key=point.payload[PayloadKey.STORAGE_KEY],
@@ -68,7 +67,7 @@ async def upsert_image(
     client: AsyncQdrantClient,
     collection: str,
     *,
-    image_id: UUID,
+    image_id: int,
     vector: np.ndarray,
     category: str,
     storage_key: str,
@@ -78,7 +77,7 @@ async def upsert_image(
         collection,
         points=[
             models.PointStruct(
-                id=str(image_id),
+                id=image_id,
                 vector=vector.tolist(),
                 payload={PayloadKey.CATEGORY: category, PayloadKey.STORAGE_KEY: storage_key},
             )
@@ -87,10 +86,19 @@ async def upsert_image(
     )
 
 
-async def delete_images(client: AsyncQdrantClient, collection: str, image_ids: list[UUID]) -> None:
-    if image_ids:
-        await client.delete(
-            collection,
-            points_selector=models.PointIdsList(points=[str(i) for i in image_ids]),
-            wait=True,
-        )
+async def set_category(
+    client: AsyncQdrantClient, collection: str, *, image_id: int, category: str, storage_key: str
+) -> None:
+    """The vector stays: an embedding doesn't depend on the category."""
+    await client.set_payload(
+        collection,
+        payload={PayloadKey.CATEGORY: category, PayloadKey.STORAGE_KEY: storage_key},
+        points=[image_id],
+        wait=True,
+    )
+
+
+async def delete_image(client: AsyncQdrantClient, collection: str, image_id: int) -> None:
+    await client.delete(
+        collection, points_selector=models.PointIdsList(points=[image_id]), wait=True
+    )

@@ -1,38 +1,26 @@
-import type { Box } from "../types";
-
 // Mirrors src/catalog/schemas.py. Keep the two in step.
 
-export type Kind = "positives" | "anchors";
-
-export interface Product {
-  id: string;
-  name: string;
-  category: string;
-}
-
-export interface ProductSummary extends Product {
-  positives: number;
-  anchors: number;
-  waiting: number;
-  failed: number;
-  cover_url: string | null;
-}
+export type Kind = "positive" | "anchor";
+export const KINDS: Kind[] = ["positive", "anchor"];
 
 export interface Photo {
-  id: string;
-  product_id: string;
-  status: "pending" | "processing" | "indexed" | "ready" | "failed";
+  id: number;
+  product_id: number;
   size_bytes: number | null; // null until its upload has finished
-  width: number | null;
-  height: number | null;
-  error: string | null;
-  box: Box | null; // anchors: the item, in pixels of the photo
   image_url: string | null;
 }
 
-export interface ProductDetail extends Product {
-  positives: Photo[];
-  anchors: Photo[];
+export interface Positive extends Photo {
+  status: "pending" | "processing" | "indexed" | "failed";
+  error: string | null;
+}
+
+export interface Product {
+  id: number;
+  name: string;
+  category: string;
+  positive: Positive | null;
+  anchor: Photo | null; // finished once uploaded: nothing processes it
 }
 
 export interface UploadTarget {
@@ -59,30 +47,28 @@ export const getCategories = async () =>
   (await request<{ categories: string[] }>("/search/categories")).categories;
 
 export const listProducts = (offset: number) =>
-  request<{ items: ProductSummary[]; total: number }>(`/products?limit=${PAGE_SIZE}&offset=${offset}`);
-
-export const getProduct = (id: string) => request<ProductDetail>(`/products/${id}`);
+  request<{ items: Product[]; total: number }>(`/products?limit=${PAGE_SIZE}&offset=${offset}`);
 
 export const createProduct = (name: string, category: string) =>
   request<Product>("/products", "POST", { name, category });
 
-export const updateProduct = (id: string, changes: { name?: string; category?: string }) =>
+export const updateProduct = (id: number, changes: { name?: string; category?: string }) =>
   request<Product>(`/products/${id}`, "PATCH", changes);
 
-export const deleteProduct = (id: string) => request<void>(`/products/${id}`, "DELETE");
+export const deleteProduct = (id: number) => request<void>(`/products/${id}`, "DELETE");
 
 export const createPhoto = (
-  productId: string,
+  productId: number,
   kind: Kind,
   file: { content_type: string; size_bytes: number; sha256: string },
 ) => request<{ photo: Photo; upload: UploadTarget }>(`/products/${productId}/${kind}`, "POST", file);
 
-/** Queues the photo's job. Also retries a failed photo. */
-export const completePhoto = (productId: string, kind: Kind, photoId: string) =>
-  request<Photo>(`/products/${productId}/${kind}/${photoId}/complete`, "POST");
+/** Confirms an upload. For a positive, also queues it, or retries a failed one. */
+export const completePhoto = (productId: number, kind: Kind) =>
+  request<Photo>(`/products/${productId}/${kind}/complete`, "POST");
 
-export const deletePhoto = (productId: string, kind: Kind, photoId: string) =>
-  request<void>(`/products/${productId}/${kind}/${photoId}`, "DELETE");
+export const deletePhoto = (productId: number, kind: Kind) =>
+  request<void>(`/products/${productId}/${kind}`, "DELETE");
 
 /** Sends the file straight to S3. XMLHttpRequest, because fetch can't report upload progress. */
 export function sendToStorage(upload: UploadTarget, file: File, onProgress: (done: number) => void) {

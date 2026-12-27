@@ -30,7 +30,7 @@ export function groupItems(items: Item[]): Group[] {
 
 /** Each product once, with its higher score, best first. */
 function combine(a: Match[], b: Match[]): Match[] {
-  const best = new Map<string, Match>();
+  const best = new Map<number, Match>();
   for (const match of [...a, ...b]) {
     const seen = best.get(match.product_id);
     if (!seen || match.score > seen.score) best.set(match.product_id, match);

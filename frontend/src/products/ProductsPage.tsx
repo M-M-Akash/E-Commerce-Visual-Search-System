@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AddProduct } from "./AddProduct";
-import { getCategories, listProducts, PAGE_SIZE, type Kind, type Product, type ProductSummary } from "./api";
+import { getCategories, KINDS, listProducts, PAGE_SIZE, type Kind, type Product } from "./api";
 import { ProductCard } from "./ProductCard";
 import { uploadAll, type Upload } from "./upload";
 
@@ -9,10 +9,9 @@ const STALLED_MS = 60_000;
 
 export function ProductsPage() {
   const [categories, setCategories] = useState<string[]>([]);
-  const [products, setProducts] = useState<ProductSummary[] | null>(null);
+  const [products, setProducts] = useState<Product[] | null>(null);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
-  const [open, setOpen] = useState<Set<string>>(new Set());
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [stalled, setStalled] = useState(false);
@@ -35,7 +34,9 @@ export function ProductsPage() {
   }, []);
 
   // Watch the worker while it has something to do.
-  const waiting = products?.reduce((sum, product) => sum + product.waiting, 0) ?? 0;
+  const waiting = products?.filter(
+    ({ positive }) => positive?.size_bytes && ["pending", "processing"].includes(positive.status),
+  ).length ?? 0;
   useEffect(() => {
     if (!waiting) return;
     const timer = setInterval(load, POLL_MS);
@@ -67,35 +68,25 @@ export function ProductsPage() {
     });
   };
 
-  const addPhotos = (productId: string, files: [Kind, File][]) => {
-    const batch = files.map(([kind, file]): Upload => ({
-      id: nextId.current++, productId, kind, file, state: "waiting", progress: 0, error: null,
-    }));
+  const addPhotos = (productId: number, files: Partial<Record<Kind, File>>) => {
+    const batch = KINDS.flatMap((kind): Upload[] => {
+      const file = files[kind];
+      return file ? [{ id: nextId.current++, productId, kind, file, state: "waiting", progress: 0, error: null }] : [];
+    });
     setUploads((all) => [...all, ...batch]);
     void start(batch);
   };
 
-  const onAdded = async (product: Product, files: Record<Kind, File[]>) => {
-    setOpen((ids) => new Set(ids).add(product.id));
-    addPhotos(product.id, [
-      ...files.positives.map((file): [Kind, File] => ["positives", file]),
-      ...files.anchors.map((file): [Kind, File] => ["anchors", file]),
-    ]);
+  const onAdded = async (product: Product, files: Record<Kind, File>) => {
+    addPhotos(product.id, files);
     if (offset) setOffset(0); // new products are on the first page
     else await load();
   };
 
-  const toggle = (id: string) =>
-    setOpen((ids) => {
-      const next = new Set(ids);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
-
   return (
     <main>
       <h1>Products</h1>
-      <p className="status">Add a product once per colour. Its positive and anchor images are paired automatically.</p>
+      <p className="status">One product is one colour of one item, with one positive and one anchor image. The two are a training pair.</p>
       {error && <p className="error" role="alert">{error}</p>}
       <AddProduct categories={categories} onAdded={onAdded} />
 
@@ -110,10 +101,8 @@ export function ProductsPage() {
             product={product}
             categories={categories}
             uploads={uploads.filter((upload) => upload.productId === product.id)}
-            open={open.has(product.id)}
-            onToggle={() => toggle(product.id)}
             onChanged={load}
-            onAddPhotos={(kind, files) => addPhotos(product.id, files.map((file) => [kind, file]))}
+            onAddPhoto={(kind, file) => addPhotos(product.id, { [kind]: file })}
             onRetryUpload={(upload) => void start([upload])}
             onDismissUpload={(upload) => setUploads((all) => all.filter((u) => u.id !== upload.id))}
           />

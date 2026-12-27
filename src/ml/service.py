@@ -160,12 +160,3 @@ class VisualSearchModels:
         Same transform as for query crops, so the vectors are comparable."""
         image = self.decode_image(data)
         return self.embed([image])[0], image.width, image.height
-
-    def locate_item(
-        self, data: bytes, category: str
-    ) -> tuple[tuple[float, float, float, float] | None, int, int]:
-        """The largest detected item of exactly this category: (box or None, width, height)."""
-        image, detections = self.decode_and_detect(data)
-        boxes = [d.box for d in detections if d.category == category]
-        largest = max(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), default=None)
-        return largest, image.width, image.height

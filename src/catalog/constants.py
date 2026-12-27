@@ -3,8 +3,8 @@ from enum import StrEnum
 
 class Category(StrEnum):
     """Product categories. Must stay equal to the detector's label set: a query crop is only
-    compared with products of its category, and an anchor is the detected item of its
-    product's category. Adding one needs a migration (the columns have CHECK constraints)."""
+    compared with products of its category. Adding one needs a migration (the columns have
+    CHECK constraints)."""
 
     BAG = "bag"
     BOTTOM = "bottom"
@@ -16,22 +16,23 @@ class Category(StrEnum):
 
 
 class PhotoKind(StrEnum):
-    """The two kinds of product photo, as they appear in URLs."""
+    """The two photos of a product, as named in URLs and as top-level folders in the bucket."""
 
-    POSITIVES = "positives"  # clean product shot: embedded and shown in search
-    ANCHORS = "anchors"  # someone wearing it: only the item's box is stored, for training
+    POSITIVE = "positive"  # clean product shot: embedded and shown in search
+    ANCHOR = "anchor"  # the item as worn, cropped to it: only stored, for training
 
 
 class PhotoStatus(StrEnum):
-    """pending → processing → indexed (positives) or ready (anchors)
-                          ↘ failed  (retried by the worker until attempts run out)
+    """Of a positive. Anchors aren't processed, so they have none.
+
+    pending → processing → indexed
+                         ↘ failed  (retried by the worker until attempts run out)
 
     Only INDEXED positives are visible to search."""
 
     PENDING = "pending"
     PROCESSING = "processing"
     INDEXED = "indexed"
-    READY = "ready"
     FAILED = "failed"
 
 

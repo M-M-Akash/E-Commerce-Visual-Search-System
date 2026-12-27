@@ -6,7 +6,7 @@ const PARALLEL = 4; // browsers allow about 6 connections per host
 
 export interface Upload {
   id: number;
-  productId: string;
+  productId: number;
   kind: Kind;
   file: File;
   state: "waiting" | "uploading" | "done" | "failed";
@@ -19,35 +19,43 @@ export async function sha256(file: Blob): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** The three server calls, replaceable in tests. */
-export const server = { createPhoto, sendToStorage, completePhoto };
+/** Nothing on the server opens an anchor, so a broken file has to be caught here. */
+async function checkReadable(file: Blob): Promise<void> {
+  const image = await createImageBitmap(file).catch(() => {
+    throw new Error("This file can't be opened as an image.");
+  });
+  image.close();
+}
+
+/** What needs a browser or a server, replaceable in tests. */
+export const steps = { checkReadable, createPhoto, sendToStorage, completePhoto };
 
 /** Uploads a few files at a time, reporting every change. A failed file doesn't stop the rest. */
 export async function uploadAll(
   uploads: Upload[],
   onChange: (id: number, change: Partial<Upload>) => void,
-  { createPhoto, sendToStorage, completePhoto } = server,
+  { checkReadable, createPhoto, sendToStorage, completePhoto } = steps,
 ): Promise<void> {
-  const inProgress = new Set<string>();
+  const inBatch = new Set<string>();
 
   async function uploadOne({ id, productId, kind, file }: Upload) {
     try {
       if (!ACCEPTED.includes(file.type)) throw new Error("Only JPEG, PNG or WebP photos work.");
       if (file.size > MAX_BYTES) throw new Error("This photo is over 20 MB.");
       onChange(id, { state: "uploading", progress: 0, error: null });
+      await checkReadable(file);
 
       const hash = await sha256(file);
-      // The server only knows a photo is a duplicate once the first copy has arrived.
-      if (inProgress.has(`${kind}/${hash}`)) throw new Error("You chose this photo twice.");
-      inProgress.add(`${kind}/${hash}`);
+      if (inBatch.has(hash)) throw new Error("The positive and the anchor are the same photo.");
+      inBatch.add(hash);
 
-      const { photo, upload } = await createPhoto(productId, kind, {
+      const { upload } = await createPhoto(productId, kind, {
         content_type: file.type,
         size_bytes: file.size,
         sha256: hash,
       });
       await sendToStorage(upload, file, (progress) => onChange(id, { progress }));
-      await completePhoto(productId, kind, photo.id); // only now is there a file to process
+      await completePhoto(productId, kind); // only now is there a file to process
       onChange(id, { state: "done", progress: 1 });
     } catch (error) {
       onChange(id, { state: "failed", error: (error as Error).message });

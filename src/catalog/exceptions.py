@@ -23,6 +23,13 @@ class DuplicatePhoto(DetailedHTTPException):
     DETAIL = "This photo has already been added"
 
 
+class PhotoExists(DetailedHTTPException):
+    STATUS_CODE = status.HTTP_409_CONFLICT
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(f"This product already has its {kind} image. Delete it to add another")
+
+
 class UploadTooLarge(DetailedHTTPException):
     STATUS_CODE = status.HTTP_413_CONTENT_TOO_LARGE
 
@@ -37,4 +44,4 @@ class InvalidPhotoState(DetailedHTTPException):
 
 class ProductBusy(DetailedHTTPException):
     STATUS_CODE = status.HTTP_409_CONFLICT
-    DETAIL = "A photo of this product is being processed. Try again in a moment"
+    DETAIL = "This product's photo is being processed. Try again in a moment"

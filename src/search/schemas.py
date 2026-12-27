@@ -1,5 +1,4 @@
 from typing import Annotated, Literal
-from uuid import UUID
 
 from pydantic import Field
 
@@ -14,8 +13,8 @@ class BoundingBox(CustomModel):
 
 
 class Match(CustomModel):
-    product_id: UUID
-    image_id: UUID = Field(description="The product photo that matched best")
+    product_id: int
+    image_id: int = Field(description="The product's positive image")
     score: float = Field(description="Cosine similarity, higher is closer")
     category: str
     image_url: str
