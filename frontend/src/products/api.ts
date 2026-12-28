@@ -1,4 +1,12 @@
-// Mirrors src/catalog/schemas.py. Keep the two in step.
+import { endSession, getToken, setToken } from "./session";
+
+// Mirrors src/catalog/schemas.py and src/vendors/schemas.py. Keep them in step.
+
+export interface Vendor {
+  id: number;
+  name: string;
+  email: string;
+}
 
 export type Kind = "positive" | "anchor";
 export const KINDS: Kind[] = ["positive", "anchor"];
@@ -30,18 +38,35 @@ export interface UploadTarget {
 
 export const PAGE_SIZE = 50;
 
+/** `body` is sent as JSON, or as a form if it is URLSearchParams. */
 async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+  const token = getToken();
+  const headers = new Headers();
+  if (token) headers.set("authorization", `Bearer ${token}`);
+  const isForm = body instanceof URLSearchParams;
+  if (body !== undefined && !isForm) headers.set("content-type", "application/json");
   const response = await fetch(path, {
     method,
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers,
+    body: body === undefined || isForm ? body : JSON.stringify(body),
   });
+  if (response.status === 401 && token) endSession(token);
   if (response.ok) return (response.status === 204 ? undefined : await response.json()) as T;
   const detail = (await response.json().catch(() => null))?.detail;
   throw new Error(
     typeof detail === "string" ? detail : `The server answered ${response.status}. Is the API running?`,
   );
 }
+
+export const signUp = (name: string, email: string, password: string) =>
+  request<Vendor>("/vendors", "POST", { name, email, password });
+
+export async function logIn(email: string, password: string): Promise<void> {
+  const form = new URLSearchParams({ username: email, password });
+  setToken((await request<{ access_token: string }>("/vendors/token", "POST", form)).access_token);
+}
+
+export const getMe = () => request<Vendor>("/vendors/me");
 
 export const getCategories = async () =>
   (await request<{ categories: string[] }>("/search/categories")).categories;

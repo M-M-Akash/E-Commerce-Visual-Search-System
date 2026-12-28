@@ -27,8 +27,8 @@
 <rect x="20" y="224" width="1150" height="176" rx="12" fill="none" stroke="#555" stroke-width="1.5" stroke-dasharray="7 5"/>
 <text x="36" y="247" font-size="15" font-weight="700" fill="#555" text-anchor="start">Indexing pipeline</text>
 <rect x="40" y="280" width="180" height="80" rx="8" fill="#fff" stroke="#555" stroke-width="1.5"/>
-<text x="130.0" y="309.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">New product</text>
-<text x="130.0" y="326.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">name, category,</text>
+<text x="130.0" y="309.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Vendor adds product</text>
+<text x="130.0" y="326.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">login (JWT), then</text>
 <text x="130.0" y="343.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">positive + anchor</text>
 <rect x="270" y="280" width="180" height="80" rx="8" fill="#fdf0df" stroke="#c27c1c" stroke-width="1.5"/>
 <text x="360.0" y="309.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Object storage</text>

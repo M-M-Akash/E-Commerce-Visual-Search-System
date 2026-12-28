@@ -36,7 +36,7 @@ services:
     <<: *backend
     pull_policy: never
     ports:
-      - "127.0.0.1:8000:8000"   # API docs, health and product endpoints. No login: keep private
+      - "127.0.0.1:8000:8000"   # API docs and health. Bypasses nginx's limits: keep private
     depends_on: &ready
       models: {condition: service_completed_successfully}
       migrate: {condition: service_completed_successfully}
@@ -63,14 +63,14 @@ services:
     mem_limit: 2g
     restart: unless-stopped
 
-  # nginx: the public search page, and the private products page on its own port.
+  # nginx: the public search page, and the vendors' products page on its own port.
   web:
     build: ./frontend
     image: visual-search-web:local
     profiles: [app]
     ports:
       - "127.0.0.1:${WEB_PORT:-3000}:80"   # search page
-      - "127.0.0.1:3001:81"                # products page. No login: never open it to others
+      - "127.0.0.1:3001:81"                # vendors' products page. Needs HTTPS before opening it to others
     depends_on:
       api: {condition: service_healthy}
     mem_limit: 128m

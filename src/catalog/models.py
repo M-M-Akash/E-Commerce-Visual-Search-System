@@ -10,11 +10,13 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, declared_attr, mapped_column
 
 from src.catalog.constants import Category, PhotoStatus
 from src.database import Base, TimestampMixin
+from src.vendors.models import Vendor
 
 
 def _str_enum(enum_cls: type[StrEnum], name: str) -> Enum:
@@ -31,12 +33,12 @@ def _str_enum(enum_cls: type[StrEnum], name: str) -> Enum:
 
 
 class Product(TimestampMixin, Base):
-    """One colour of one item, with one positive and one anchor: a training pair. When vendors
-    get accounts, `vendor_id` goes here."""
+    """One colour of one item, with one positive and one anchor: a training pair."""
 
     __tablename__ = "product"
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    vendor_id: Mapped[int] = mapped_column(ForeignKey(Vendor.id, ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(200))
     category: Mapped[Category] = mapped_column(_str_enum(Category, "category"), index=True)
 
@@ -51,16 +53,24 @@ class PhotoMixin(TimestampMixin):
     product_id: Mapped[int] = mapped_column(
         ForeignKey("product.id", ondelete="CASCADE"), unique=True, sort_order=-1
     )
+    # A copy of the product's, so that duplicates can be found per vendor.
+    vendor_id: Mapped[int] = mapped_column(ForeignKey(Vendor.id, ondelete="CASCADE"), sort_order=-1)
     # Always a copy of the product's category; changed only together with it.
     category: Mapped[Category] = mapped_column(
         _str_enum(Category, "category"), index=True, sort_order=-1
     )
     storage_key: Mapped[str] = mapped_column(String(512), unique=True, sort_order=-1)
     # Of the file's content, so the same photo is recognised under any file name. Also its
-    # name in the bucket. Positives: unique per vendor once vendors exist.
-    sha256: Mapped[str] = mapped_column(String(64), unique=True, sort_order=-1)
+    # name in the bucket.
+    sha256: Mapped[str] = mapped_column(String(64), sort_order=-1)
     content_type: Mapped[str] = mapped_column(String(64), sort_order=-1)
     size_bytes: Mapped[int | None] = mapped_column(BigInteger, sort_order=-1)  # null until uploaded
+
+    @declared_attr.directive
+    def __table_args__(cls) -> tuple[UniqueConstraint]:
+        # Per vendor: two shops may sell the same item with the same photo.
+        name = f"{cls.__tablename__}_vendor_id_sha256_key"
+        return (UniqueConstraint("vendor_id", "sha256", name=name),)
 
 
 class PositiveImage(PhotoMixin, Base):

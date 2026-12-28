@@ -7,14 +7,18 @@ from src.catalog.constants import PhotoKind
 from src.catalog.exceptions import PhotoNotFound, ProductNotFound
 from src.catalog.models import AnchorImage, PositiveImage, Product
 from src.database import DbSession
+from src.vendors.dependencies import CurrentVendor
 
 MAX_BIGINT = 2**63 - 1  # Postgres rejects anything larger with an error, not "not found"
 
 
 async def valid_product_id(
-    product_id: Annotated[int, Path(ge=1, le=MAX_BIGINT)], session: DbSession
+    product_id: Annotated[int, Path(ge=1, le=MAX_BIGINT)],
+    vendor: CurrentVendor,
+    session: DbSession,
 ) -> Product:
-    product = await service.get_product(session, product_id)
+    """Another vendor's product is "not found" too: ids are easy to guess."""
+    product = await service.get_product(session, product_id, vendor.id)
     if product is None:
         raise ProductNotFound()
     return product

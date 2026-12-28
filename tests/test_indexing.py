@@ -46,6 +46,10 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+async def my_id(client: AsyncClient) -> int:
+    return (await client.get("/vendors/me")).json()["id"]
+
+
 async def points(*photo_ids: int) -> list:
     return await app.state.qdrant.retrieve(
         qdrant_settings.COLLECTION, ids=list(photo_ids), with_vectors=True, with_payload=True
@@ -67,7 +71,7 @@ async def test_positive_is_indexed_and_searchable(
     created = await start_photo(client, product, "positive", shoe)
     photo = created["photo"]
     assert (photo["status"], photo["category"], photo["image_url"]) == ("pending", "shoes", None)
-    assert photo["storage_key"] == f"positive/shoes/{sha(shoe)}.jpg"
+    assert photo["storage_key"] == f"positive/shoes/{await my_id(client)}/{sha(shoe)}.jpg"
 
     assert (await send_to_storage(http, created, shoe, "image/jpeg")).status_code == 204
     completed = (await client.post(photo_url(photo, "positive") + "/complete")).json()
@@ -119,7 +123,7 @@ async def test_anchor_is_finished_once_uploaded(client: AsyncClient, http: Async
     product = await create_product(client, "bag")
     data = unique(WORN)
     anchor = await add_photo(client, http, product, "anchor", data, "image/png")
-    assert anchor["storage_key"] == f"anchor/bag/{sha(data)}.png"
+    assert anchor["storage_key"] == f"anchor/bag/{await my_id(client)}/{sha(data)}.png"
     assert anchor["size_bytes"] == len(data)
     assert (await http.get(anchor["image_url"])).content == data  # stored whole
     assert not {"status", "box", "error"} & anchor.keys()
@@ -255,10 +259,11 @@ async def test_category_change_moves_everything(
     assert changed["positive"]["status"] == "indexed"  # searchable all along
     assert await app.state.queue.queued_jobs() == []  # and no work for the worker
 
+    vendor_id = await my_id(client)
     for kind, extension in (("positive", "jpg"), ("anchor", "png")):
         new = changed[kind]
         assert new["category"] == "shoes"
-        assert new["storage_key"] == f"{kind}/shoes/{sha(files[kind])}.{extension}"
+        assert new["storage_key"] == f"{kind}/shoes/{vendor_id}/{sha(files[kind])}.{extension}"
         assert await app.state.storage.head(old[kind]["storage_key"]) is None
         assert (await http.get(new["image_url"])).content == files[kind]
     [after] = await points(old["positive"]["id"])
@@ -280,7 +285,7 @@ async def test_category_change_during_an_upload(client: AsyncClient, http: Async
     assert resp.status_code == 200
     await send_to_storage(http, created, data, "image/png")  # still to the old folder
     done = (await client.post(photo_url(created["photo"], "anchor") + "/complete")).json()
-    assert done["storage_key"] == f"anchor/bag/{sha(data)}.png"
+    assert done["storage_key"] == f"anchor/bag/{await my_id(client)}/{sha(data)}.png"
     assert (await http.get(done["image_url"])).content == data
     assert await app.state.storage.head(created["photo"]["storage_key"]) is None
 

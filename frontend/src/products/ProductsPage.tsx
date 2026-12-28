@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AddProduct } from "./AddProduct";
-import { getCategories, KINDS, listProducts, PAGE_SIZE, type Kind, type Product } from "./api";
+import { getCategories, KINDS, listProducts, PAGE_SIZE, type Kind, type Product, type Vendor } from "./api";
 import { ProductCard } from "./ProductCard";
 import { uploadAll, type Upload } from "./upload";
 
 const POLL_MS = 2000;
 const STALLED_MS = 60_000;
 
-export function ProductsPage() {
+export function ProductsPage({ vendor, onLogOut }: { vendor: Vendor; onLogOut: () => void }) {
   const [categories, setCategories] = useState<string[]>([]);
   const [products, setProducts] = useState<Product[] | null>(null);
   const [total, setTotal] = useState(0);
@@ -85,7 +85,18 @@ export function ProductsPage() {
 
   return (
     <main>
-      <h1>Products</h1>
+      <div className="top">
+        <h1>Products</h1>
+        <p className="who">
+          <span>{vendor.name}</span>
+          <button
+            className="text"
+            onClick={() => (!uploading || confirm("Photos are still uploading. Log out anyway?")) && onLogOut()}
+          >
+            Log out
+          </button>
+        </p>
+      </div>
       <p className="status">One product is one colour of one item, with one positive and one anchor image. The two are a training pair.</p>
       {error && <p className="error" role="alert">{error}</p>}
       <AddProduct categories={categories} onAdded={onAdded} />

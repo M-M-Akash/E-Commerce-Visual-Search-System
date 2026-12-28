@@ -13,6 +13,13 @@ h3 { margin: 0; font-size: 1rem; }
 .text { background: none; border: 0; padding: 4px 0; cursor: pointer; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .text.bad { color: var(--danger); }
 
+.who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin: 0; }
+.who span { font-weight: 600; overflow-wrap: anywhere; }
+.account { max-width: 520px; }
+.log-in { display: grid; gap: 20px; background: var(--surface); border-radius: 12px; padding: 24px; }
+.log-in .note { margin: 0; font-weight: 400; font-size: 0.875rem; }
+.log-in .pick { justify-self: start; }
+
 .add { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 32px; background: var(--surface); border-radius: 12px; padding: 24px; }
 .field { display: grid; gap: 6px; font-weight: 600; }
 .field input, .field select { font-weight: 400; }

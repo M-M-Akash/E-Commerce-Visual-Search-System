@@ -20,6 +20,7 @@ os.environ |= {
     "INDEXING_REDIS_URL": "redis://localhost:6379/1",
     "INDEXING_QUEUE_NAME": "arq:indexing:test",
     "INDEXING_RETRY_DELAY_SECONDS": "0",
+    "AUTH_JWT_SECRET": "only-for-tests-only-for-tests-only-for-tests",
 }
 import asyncpg  # noqa: E402
 import httpx  # noqa: E402
@@ -39,7 +40,7 @@ from src.indexing.worker import WorkerSettings  # noqa: E402
 from src.main import app  # noqa: E402
 from src.vector_store.client import ensure_collection  # noqa: E402
 from src.vector_store.config import qdrant_settings  # noqa: E402
-from tests.helpers import add_photo, create_product  # noqa: E402
+from tests.helpers import add_photo, create_product, sign_up  # noqa: E402
 
 FIXTURES = Path("tests/fixtures")
 
@@ -63,11 +64,23 @@ async def _create_database_if_missing(url: str) -> None:
         await conn.close()
 
 
+async def _remove_old_rows(url: str) -> None:
+    """The last run's. Some are only valid with vendors, so the downgrade would refuse them."""
+    dsn = make_url(url).set(drivername="postgresql").render_as_string(hide_password=False)
+    conn = await asyncpg.connect(dsn)
+    try:
+        if await conn.fetchval("SELECT to_regclass('vendor')"):
+            await conn.execute("TRUNCATE vendor CASCADE")
+    finally:
+        await conn.close()
+
+
 @pytest.fixture(scope="session")
 def database() -> None:
     """Fresh schema via the real migrations. Going down to base first also checks that
     every migration's downgrade works."""
     asyncio.run(_create_database_if_missing(TEST_DATABASE_URL))
+    asyncio.run(_remove_old_rows(TEST_DATABASE_URL))
     config = AlembicConfig("alembic.ini")
     config.set_main_option("sqlalchemy.url", TEST_DATABASE_URL)
     command.downgrade(config, "base")
@@ -76,6 +89,7 @@ def database() -> None:
 
 @pytest.fixture(scope="session")
 async def client(database: None) -> AsyncIterator[AsyncClient]:
+    """Logged in as a vendor."""
     # ASGITransport doesn't run lifespan events, so enter it explicitly. Session scope
     # means the models load once for the whole run.
     async with app.router.lifespan_context(app):
@@ -85,12 +99,27 @@ async def client(database: None) -> AsyncIterator[AsyncClient]:
         await app.state.queue.flushdb()
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as ac:
+            await sign_up(ac, "First Shop")
             yield ac
         # Don't leave this run's files in the bucket.
         async with SessionFactory() as session:
             for model in (PositiveImage, AnchorImage):
                 for key in await session.scalars(select(model.storage_key)):
                     await app.state.storage.delete(key)
+
+
+@pytest.fixture(scope="session")
+async def visitor(client: AsyncClient) -> AsyncIterator[AsyncClient]:
+    """Not logged in, like a buyer."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        yield ac
+
+
+@pytest.fixture(scope="session")
+async def other_vendor(client: AsyncClient) -> AsyncIterator[AsyncClient]:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        await sign_up(ac, "Second Shop")
+        yield ac
 
 
 @pytest.fixture(scope="session")

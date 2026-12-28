@@ -2,6 +2,7 @@ from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from qdrant_client import AsyncQdrantClient
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,6 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.catalog.constants import IMAGE_EXTENSIONS, Category, PhotoKind, PhotoStatus
 from src.catalog.exceptions import DuplicatePhoto, PhotoExists, ProductBusy
 from src.catalog.models import AnchorImage, PositiveImage, Product
+from src.storage.service import ObjectStorage
+from src.vector_store import service as vector_store_service
+from src.vector_store.config import qdrant_settings
 
 Photo = PositiveImage | AnchorImage
 
@@ -18,41 +22,58 @@ PHOTO_MODELS: dict[PhotoKind, type[Photo]] = {
 }
 
 
-def storage_key_for(kind: PhotoKind, category: str, sha256: str, content_type: str) -> str:
-    """Files are named after their content. The same photo added again gets the same name, so
-    a file must be deleted before its row's deletion is committed, never later."""
-    return f"{kind}/{category}/{sha256}.{IMAGE_EXTENSIONS[content_type]}"
+def storage_key_for(
+    kind: PhotoKind, category: str, vendor_id: int, sha256: str, content_type: str
+) -> str:
+    """Files are named after their content, per vendor so that no two share a file. The same
+    photo added again gets the same name, so a file must be deleted before its row's deletion
+    is committed, never later."""
+    return f"{kind}/{category}/{vendor_id}/{sha256}.{IMAGE_EXTENSIONS[content_type]}"
 
 
 def current_storage_key(kind: PhotoKind, photo: Photo) -> str:
     """Where the file belongs. Differs from `storage_key` after a category change."""
-    return storage_key_for(kind, photo.category, photo.sha256, photo.content_type)
+    return storage_key_for(kind, photo.category, photo.vendor_id, photo.sha256, photo.content_type)
 
 
 # --- Products ---------------------------------------------------------------------------
 
 
-async def create_product(session: AsyncSession, *, name: str, category: Category) -> Product:
-    product = Product(name=name, category=category)
+async def create_product(
+    session: AsyncSession, *, vendor_id: int, name: str, category: Category
+) -> Product:
+    product = Product(vendor_id=vendor_id, name=name, category=category)
     session.add(product)
     await session.flush()
     await session.refresh(product)  # load server-side defaults (timestamps)
     return product
 
 
-async def get_product(session: AsyncSession, product_id: int) -> Product | None:
-    return await session.get(Product, product_id)
+async def get_product(session: AsyncSession, product_id: int, vendor_id: int) -> Product | None:
+    """None as well if it belongs to another vendor."""
+    return await session.scalar(
+        select(Product).where(Product.id == product_id, Product.vendor_id == vendor_id)
+    )
 
 
 async def list_products(
-    session: AsyncSession, *, category: Category | None, limit: int, offset: int
+    session: AsyncSession, *, vendor_id: int, category: Category | None, limit: int, offset: int
 ) -> tuple[list[Product], int]:
-    filters = [] if category is None else [Product.category == category]
+    filters = [Product.vendor_id == vendor_id]
+    if category is not None:
+        filters.append(Product.category == category)
     total = await session.scalar(select(func.count()).select_from(Product).where(*filters))
     rows = await session.scalars(
         select(Product).where(*filters).order_by(Product.id.desc()).limit(limit).offset(offset)
     )
     return list(rows), total or 0
+
+
+async def list_all_products(session: AsyncSession, vendor_id: int) -> list[Product]:
+    rows = await session.scalars(
+        select(Product).where(Product.vendor_id == vendor_id).order_by(Product.id)
+    )
+    return list(rows)
 
 
 async def lock_product(session: AsyncSession, product: Product) -> None:
@@ -76,9 +97,21 @@ async def change_category(
     return photos[product.id]
 
 
-async def delete_product(session: AsyncSession, product_id: int) -> None:
-    """Its photo rows go with it (ON DELETE CASCADE)."""
-    await session.execute(delete(Product).where(Product.id == product_id))
+async def remove_product(
+    session: AsyncSession, storage: ObjectStorage, qdrant: AsyncQdrantClient, product: Product
+) -> None:
+    """The vector, the rows and the files. The caller commits."""
+    await lock_product(session, product)
+    photos = (await get_photos(session, [product.id]))[product.id]
+    # Index first: a row without a point is harmless, and a worker that finishes later sees
+    # no row and removes its own point. Files last, but before the commit: the uncommitted
+    # row blocks adding the same photo again, and if storage fails the delete can be retried.
+    if positive := photos.get(PhotoKind.POSITIVE):
+        await vector_store_service.delete_image(qdrant, qdrant_settings.COLLECTION, positive.id)
+    # The photo rows go with it (ON DELETE CASCADE).
+    await session.execute(delete(Product).where(Product.id == product.id))
+    for photo in photos.values():
+        await storage.delete(photo.storage_key)
 
 
 # --- Photos -----------------------------------------------------------------------------
@@ -112,10 +145,13 @@ async def create_pending_photo(
     # Waits for a category change or delete in progress, so the copied category is right.
     await session.refresh(product, with_for_update={"key_share": True, "read": True})
 
-    storage_key = storage_key_for(kind, product.category, sha256, content_type)
+    storage_key = storage_key_for(kind, product.category, product.vendor_id, sha256, content_type)
     in_the_way = await session.scalars(
         select(model)
-        .where(or_(model.product_id == product.id, model.sha256 == sha256))
+        .where(
+            model.vendor_id == product.vendor_id,  # never tells one vendor about another's photo
+            or_(model.product_id == product.id, model.sha256 == sha256),
+        )
         .with_for_update()
     )
     replaced = set()
@@ -126,11 +162,12 @@ async def create_pending_photo(
         elif other.product_id == product.id:
             raise PhotoExists(kind)
         else:
-            owner = await get_product(session, other.product_id)
+            owner = await get_product(session, other.product_id, product.vendor_id)
             raise DuplicatePhoto(f"This photo is already in '{owner.name}'" if owner else None)
 
     photo = model(
         product_id=product.id,
+        vendor_id=product.vendor_id,
         category=product.category,
         storage_key=storage_key,
         sha256=sha256,

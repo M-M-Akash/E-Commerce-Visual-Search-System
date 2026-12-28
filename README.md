@@ -8,7 +8,7 @@ Photo in → detect fashion items → embed each crop → the most similar produ
 
 ![Indexing pipeline, prediction pipeline and the planned training pipeline](media/architecture.svg)
 
-- **Indexing.** A product has a name, a category and exactly two photos, which go straight to S3.
+- **Indexing.** Vendors log in and add their products. A product has a name, a category and exactly two photos, which go straight to S3.
   The **positive** (a clean product photo) is embedded into Qdrant and shown in search. The
   **anchor** (the same item being worn, already cropped to it) is only stored, for training.
 - **Prediction.** The query photo is searched item by item: detect, crop, embed, then nearest
@@ -68,7 +68,7 @@ backgrounds, keep a separate clean image of each product for embedding.
 Needs Docker with Compose, and an S3 bucket.
 
 ```shell
-cp .env.example .env                       # fill in the STORAGE_* values
+cp .env.example .env                       # fill in STORAGE_* and AUTH_JWT_SECRET
 docker compose --profile app up -d --build
 ```
 
@@ -78,7 +78,7 @@ takes a few minutes and about 1 GB of disk. Later starts reuse them.
 
 | Service | Job |
 |---|---|
-| `web` | nginx: the public search page (:3000) and the private products page (:3001) |
+| `web` | nginx: the public search page (:3000) and the vendors' products page (:3001) |
 | `api` | FastAPI: detection, embedding and search |
 | `worker` | Arq: embeds positives (needs no detector) |
 | `models`, `migrate` | run once and exit: ONNX export, database migrations |
@@ -88,9 +88,11 @@ The search page limits each visitor to 10 searches a minute (bursts of 6) and 2 
 in progress overall; extra requests get HTTP 429. Change the numbers in
 [frontend/nginx.conf](frontend/nginx.conf).
 
-> **The products page and the API have no login.** Anyone who can reach port 3001 or 8000 can add and
-> delete products. Both are published on `127.0.0.1` only; keep it that way on a server and reach
-> them through an SSH tunnel: `ssh -L 3001:localhost:3001 your-server`.
+> **Before vendors use this over the internet, put HTTPS in front of port 3001.** Otherwise passwords
+> travel in plain text, and browsers refuse to hash the photos (they allow it only on HTTPS and
+> localhost). Add the page's real address to the bucket's CORS rule too. Until then every port listens
+> on `127.0.0.1` only, and `ssh -L 3001:localhost:3001 your-server` reaches the page. Port 8000 always
+> stays private: it bypasses nginx's limits.
 
 <!-- All ports listen on `127.0.0.1` only. Before putting this on a server, add HTTPS in front of `web`
 and change the database password. Stop everything with
@@ -102,7 +104,7 @@ The image runs the models on the CPU. A GPU image is not set up yet.
 
 ```shell
 uv sync                                        # Python 3.12, API + dev + notebook deps
-cp .env.example .env
+cp .env.example .env                           # then set AUTH_JWT_SECRET and STORAGE_*
 docker compose up -d                           # Qdrant :6333, Postgres :5434, Redis :6379
 uv run alembic upgrade head                    # create/upgrade the schema
 uv run python -m src.ml.export                 # once: ONNX models for CPU serving, into models/
@@ -130,6 +132,25 @@ CORS rule (bucket → Permissions → CORS), because the browser uploads straigh
 run `uv run python -m src.ml.export` once before the first start. `cuda` serves them with PyTorch
 and needs GPU builds of `torch` (the project pins CPU builds); that path is not yet tested.
 
+### Vendors
+
+Buyers search without logging in. Everything under `/products` needs a vendor's login, and a vendor
+only ever reaches their own products; anyone else's answer 404.
+
+- `POST /vendors {"name", "email", "password"}` signs up. Anyone can.
+- `POST /vendors/token` (form fields `username` = the email, and `password`) returns a JWT for the
+  `Authorization: Bearer` header. It lasts `AUTH_ACCESS_TOKEN_EXPIRE_MINUTES` (8 hours). In `/docs`, use
+  **Authorize**.
+- `AUTH_JWT_SECRET` signs the tokens and is required: `openssl rand -hex 32`. Changing it logs
+  everyone out.
+- To remove a vendor and all their products, vectors and photos (it lists them and asks first):
+
+```shell
+docker compose exec api python -m src.vendors.remove shop@example.com
+```
+
+There is no email verification and no password reset yet.
+
 ### Adding a product
 
 The products page does all of this. `{kind}` is `positive` or `anchor`.
@@ -138,10 +159,10 @@ The products page does all of this. `{kind}` is `positive` or `anchor`.
    colour. `GET /products` lists them, `GET /products/{id}` returns one. Both include the photos.
 2. `POST /products/{id}/{kind} {"content_type", "size_bytes", "sha256"}` → a photo row plus a
    presigned upload (`url`, `fields`). It answers 409 if the product already has that photo, or if
-   another product uses the same file.
+   another of your products uses the same file.
 3. The client POSTs a multipart form to `url`: all `fields`, then the file as `file`. S3 enforces the
    key, type and size; the API never touches the bytes. Files are stored as
-   `positive/<category>/<sha256>.jpg` and `anchor/<category>/<sha256>.jpg`.
+   `positive/<category>/<vendor id>/<sha256>.jpg` and the same under `anchor/`.
 4. `POST /products/{id}/{kind}/complete` → confirms the upload. That finishes an anchor. A positive is
    queued and becomes `indexed`, or `failed` with the reason in `error`; calling it again retries it.
 
@@ -191,6 +212,7 @@ npm run build          # static files in frontend/dist, for nginx to serve
 | `src/search/` | `POST /search/stream`, upload validation, response shaping |
 | `src/storage/` | S3 client: presigned upload/GET, head, download, delete (AWS S3 or any S3-compatible) |
 | `src/indexing/` | Arq queue, `index_positive` job, `sweep` cron, worker settings |
+| `src/vendors/` | `vendor` table, sign-up, login (JWT), `CurrentVendor` dependency, `remove` command |
 | `src/catalog/` | `product`, `positive_image`, `anchor_image` tables (source of truth), `/products` endpoints |
 | `frontend/` | Search page (`index.html`), products page (`products.html`), nginx config |
 | `src/database.py` | Async engine/session, naming conventions |
@@ -214,8 +236,8 @@ npm run build          # static files in frontend/dist, for nginx to serve
 - **Object storage**: AWS S3. On AWS hosting, leave the keys unset and use an IAM role; set
   `STORAGE_CDN_BASE_URL` to serve images through a CDN instead of presigned URLs. Browser uploads
   need a bucket CORS rule allowing `POST` from your web origin.
-- **Duplicates** are found by the SHA-256 of the file, so renaming doesn't hide them. A file can be
-  the positive of one product and the anchor of one product.
+- **Duplicates** are found by the SHA-256 of the file, so renaming doesn't hide them. They are
+  looked for per vendor: two shops may use the same photo, and neither is told about the other.
 - **File names are content hashes**, so the same photo always gets the same name. A file is deleted
   before its row's deletion is committed; a late delete could hit a copy that was just added again.
 - **Changing a category** moves both files to the new folder and updates the Qdrant payload. Nothing

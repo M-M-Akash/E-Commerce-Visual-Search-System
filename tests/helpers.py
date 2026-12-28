@@ -27,6 +27,21 @@ async def search(
     return first
 
 
+PASSWORD = "correct horse battery"
+
+
+async def sign_up(client: AsyncClient, name: str) -> dict:
+    """Creates a vendor and logs this client in. Returns the vendor."""
+    email = f"{uuid4().hex}@example.com"
+    vendor = {"name": name, "email": email, "password": PASSWORD}
+    resp = await client.post("/vendors", json=vendor)
+    assert resp.status_code == 201, resp.text
+    login = await client.post("/vendors/token", data={"username": email, "password": PASSWORD})
+    assert login.status_code == 200, login.text
+    client.headers["Authorization"] = f"Bearer {login.json()['access_token']}"
+    return resp.json()
+
+
 def unique(data: bytes) -> bytes:
     """The same picture as a different file: decoders ignore bytes after the image, but the
     duplicate check does not."""

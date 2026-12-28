@@ -1,10 +1,10 @@
-"""Products and their two photos. There is no login yet, so these endpoints must only be
-reachable from your own machine (see frontend/nginx.conf and docker-compose.yml)."""
+"""Products and their two photos. Every endpoint needs a logged-in vendor (see `router`), who
+sees and changes only their own products (see `valid_product_id`)."""
 
 from collections.abc import Sequence
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.catalog import service
@@ -39,8 +39,15 @@ from src.storage.service import ObjectStorage
 from src.vector_store import service as vector_store_service
 from src.vector_store.config import qdrant_settings
 from src.vector_store.dependencies import QdrantDep
+from src.vendors.dependencies import CurrentVendor, get_current_vendor
 
-router = APIRouter(prefix="/products", tags=["products"])
+router = APIRouter(
+    prefix="/products",
+    tags=["products"],
+    # For every endpoint, also ones added later. Runs once per request, however often it's used.
+    dependencies=[Depends(get_current_vendor)],
+    responses={status.HTTP_401_UNAUTHORIZED: {"model": ErrorResponse}},
+)
 
 NOT_FOUND: dict = {status.HTTP_404_NOT_FOUND: {"model": ErrorResponse}}
 
@@ -77,16 +84,19 @@ async def _product_responses(
 
 @router.post("", status_code=status.HTTP_201_CREATED, summary="Create a product")
 async def create_product(
-    payload: ProductCreate, session: DbSession, storage: StorageDep
+    payload: ProductCreate, vendor: CurrentVendor, session: DbSession, storage: StorageDep
 ) -> ProductResponse:
-    product = await service.create_product(session, name=payload.name, category=payload.category)
+    product = await service.create_product(
+        session, vendor_id=vendor.id, name=payload.name, category=payload.category
+    )
     await session.commit()
     [response] = await _product_responses(session, storage, [product])
     return response
 
 
-@router.get("", summary="List products", description="Newest first, with their photos.")
+@router.get("", summary="List your products", description="Newest first, with their photos.")
 async def list_products(
+    vendor: CurrentVendor,
     session: DbSession,
     storage: StorageDep,
     category: Category | None = None,
@@ -94,7 +104,7 @@ async def list_products(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> ProductPage:
     products, total = await service.list_products(
-        session, category=category, limit=limit, offset=offset
+        session, vendor_id=vendor.id, category=category, limit=limit, offset=offset
     )
     items = await _product_responses(session, storage, products)
     return ProductPage(items=items, total=total, limit=limit, offset=offset)
@@ -168,16 +178,7 @@ async def update_product(
 async def delete_product(
     product: ProductDep, session: DbSession, storage: StorageDep, qdrant: QdrantDep
 ) -> Response:
-    await service.lock_product(session, product)
-    photos = (await service.get_photos(session, [product.id]))[product.id]
-    # Index first: a row without a point is harmless, and a worker that finishes later sees
-    # no row and removes its own point. Files last, but before the commit: the uncommitted
-    # row blocks adding the same photo again, and if storage fails the delete can be retried.
-    if positive := photos.get(PhotoKind.POSITIVE):
-        await vector_store_service.delete_image(qdrant, qdrant_settings.COLLECTION, positive.id)
-    await service.delete_product(session, product.id)
-    for photo in photos.values():
-        await storage.delete(photo.storage_key)
+    await service.remove_product(session, storage, qdrant, product)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -194,7 +195,7 @@ async def delete_product(
         **NOT_FOUND,
         status.HTTP_409_CONFLICT: {
             "model": ErrorResponse,
-            "description": "The product already has one, or another product uses this file",
+            "description": "The product already has one, or you use this file elsewhere",
         },
         status.HTTP_413_CONTENT_TOO_LARGE: {"model": ErrorResponse, "description": "Too large"},
     },

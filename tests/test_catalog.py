@@ -41,9 +41,12 @@ async def test_list_filters_and_paginates(client: AsyncClient, positives: dict[s
 async def test_get_product_with_photos(
     client: AsyncClient, positives: dict[str, dict], http: AsyncClient
 ) -> None:
+    vendor = (await client.get("/vendors/me")).json()
     photo = await get_photo(client, positives["bag_1.jpg"], "positive")
     assert photo["status"] == "indexed"
-    assert photo["storage_key"] == f"positive/bag/{hashlib.sha256(BAG).hexdigest()}.jpg"
+    assert photo["storage_key"] == (
+        f"positive/bag/{vendor['id']}/{hashlib.sha256(BAG).hexdigest()}.jpg"
+    )
     assert photo["width"] and photo["height"] and photo["size_bytes"]
     assert (await http.get(photo["image_url"])).content == BAG
 
@@ -92,8 +95,8 @@ async def test_rename_touches_nothing_else(client: AsyncClient, positives: dict[
 
 async def test_category_check_constraint(database: None) -> None:
     async with SessionFactory() as session:
-        session.add(Product(name="x", category="sock"))
-        with pytest.raises(IntegrityError):
+        session.add(Product(vendor_id=1, name="x", category="sock"))
+        with pytest.raises(IntegrityError, match="product_category_check"):
             await session.commit()
 
 

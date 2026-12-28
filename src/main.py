@@ -20,6 +20,7 @@ from src.storage.config import storage_settings
 from src.storage.service import ObjectStorage
 from src.vector_store.client import create_client, ensure_collection
 from src.vector_store.config import qdrant_settings
+from src.vendors.router import router as vendors_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -60,5 +61,5 @@ if settings.ENVIRONMENT not in SHOW_DOCS_IN:
 app = FastAPI(lifespan=lifespan, **app_kwargs)
 app.include_router(health_router)
 app.include_router(search_router)
-# No login yet: keep this port private. nginx forwards only /search to the public page.
-app.include_router(catalog_router)
+app.include_router(vendors_router)
+app.include_router(catalog_router)  # vendors only
