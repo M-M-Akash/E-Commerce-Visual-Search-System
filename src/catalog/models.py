@@ -101,13 +101,16 @@ class PositiveImage(PhotoMixin, Base):
     indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-# For nearest-neighbour search by cosine distance.
-Index(
-    "positive_image_embedding_idx",
-    PositiveImage.embedding,
-    postgresql_using="hnsw",
-    postgresql_ops={"embedding": "vector_cosine_ops"},
-)
+# For nearest-neighbour search by cosine distance. One HNSW index per category, so that a
+# search walks only its own category's vectors. A new category needs its index in a migration.
+for _category in Category:
+    Index(
+        f"positive_image_embedding_{_category}_idx",
+        PositiveImage.embedding,
+        postgresql_using="hnsw",
+        postgresql_ops={"embedding": "vector_cosine_ops"},
+        postgresql_where=PositiveImage.category == _category.value,
+    )
 PositiveImage.__table__.append_constraint(
     CheckConstraint("status <> 'indexed' OR embedding IS NOT NULL", name="indexed_has_embedding")
 )

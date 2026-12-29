@@ -224,9 +224,10 @@ npm run build          # static files in frontend/dist, for nginx to serve
   so more concurrent passes only add contention. Scale with more processes/replicas.
 - **The vector is a column of `positive_image`**, saved in the same update that marks the row
   `indexed`, and deleted with it. There is no second store to keep in step.
-- **Search is one query**: indexed rows of the category, ordered by cosine distance. The HNSW index
-  is filtered after its scan, so the query turns on `hnsw.iterative_scan`; without it a rare
-  category can come back empty.
+- **Search is one query**: indexed rows of the category, ordered by cosine distance. Each category
+  has its own HNSW index, so a search never walks other categories' vectors; a new category needs
+  its index in a migration. The query turns on `hnsw.iterative_scan`, because one scan otherwise
+  returns at most 40 rows.
 - **A positive is a state machine** (`pending → processing → indexed | failed`). Each transition
   is one conditional `UPDATE`, so the API, workers and sweeper can't race a row into a bad state.
   Bad files fail at once; storage hiccups retry `INDEXING_MAX_TRIES` times with backoff.

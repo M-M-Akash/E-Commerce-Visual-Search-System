@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 import numpy as np
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, text, update
+from sqlalchemy import event, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -75,26 +75,31 @@ async def test_same_order_and_scores_as_comparing_directly(session: AsyncSession
     assert [score for _, score in found] == pytest.approx([cosine[i] for i in expected], abs=1e-5)
 
 
-async def test_rare_category_is_complete_through_the_index(session: AsyncSession) -> None:
-    """An index scan meets 1000 closer shoes before the first hat."""
+async def test_search_walks_the_categorys_own_index(session: AsyncSession) -> None:
+    """1000 shoes are closer to the query than any hat. A search for hats must use the index
+    of the hats, and return as many as asked for, also above `hnsw.ef_search` (40)."""
     query = np.ones(EMBEDDING_DIM)
     noise = random.normal(scale=0.1, size=(1000, EMBEDDING_DIM))
     await add_rows(session, Category.SHOES, query + noise)
-    hats = await add_rows(session, Category.HAT, -query + noise[:10])
-    # A small table is normally read in full. Leave the planner only the vector index.
+    await add_rows(session, Category.HAT, -query + noise[:100])
+    # A small table is normally read in full. Leave the planner only the vector indexes.
     for setting in ("enable_seqscan", "enable_bitmapscan", "enable_sort"):
         await session.execute(text(f"SET LOCAL {setting} = off"))
-    plan = await session.scalars(
-        text(
-            "EXPLAIN SELECT id FROM positive_image WHERE category = 'hat' AND status = 'indexed' "
-            f"ORDER BY embedding <=> '{[1] * EMBEDDING_DIM}' LIMIT 50"
-        )
+    sent = []
+    connection = await session.connection()
+    event.listen(
+        connection.sync_connection,
+        "before_cursor_execute",
+        lambda conn, cursor, statement, parameters, *_: sent.append((statement, parameters)),
     )
-    assert "positive_image_embedding_idx" in "\n".join(plan)
 
     found = await service.find_similar(session, Category.HAT, query, 50)
 
-    assert hats <= {photo.id for photo, _ in found}
+    assert len(found) == 50
+    assert {photo.category for photo, _ in found} == {Category.HAT}
+    statement, parameters = sent[-1]  # the query itself, as it went to Postgres
+    plan = await connection.exec_driver_sql(f"EXPLAIN {statement}", parameters)
+    assert "positive_image_embedding_hat_idx" in "\n".join(plan.scalars())
 
 
 async def test_indexed_needs_an_embedding(session: AsyncSession) -> None:

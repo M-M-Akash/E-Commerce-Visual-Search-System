@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import numpy as np
-from sqlalchemy import delete, func, or_, select, text, update
+from sqlalchemy import bindparam, delete, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -179,13 +179,18 @@ async def find_similar(
     session: AsyncSession, category: Category, embedding: np.ndarray, limit: int
 ) -> list[tuple[PositiveImage, float]]:
     """Indexed positives of the category with their cosine similarity, most similar first."""
-    # An HNSW scan finds neighbours first and filters afterwards. Without this it could stop
-    # before it has `limit` of a rare category. Lasts until the end of the transaction.
+    # Without this an HNSW scan returns at most `hnsw.ef_search` (40) rows, fewer than a
+    # search may ask for. Lasts until the end of the transaction.
     await session.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
     distance = PositiveImage.embedding.cosine_distance(embedding)
+    # Written into the SQL, not sent as a parameter: Postgres can only pick the category's
+    # index if it sees which category is asked for when it plans the query.
+    this_category = bindparam(
+        None, category, type_=PositiveImage.category.type, literal_execute=True
+    )
     rows = await session.execute(
         select(PositiveImage, distance)
-        .where(PositiveImage.category == category, PositiveImage.status == PhotoStatus.INDEXED)
+        .where(PositiveImage.category == this_category, PositiveImage.status == PhotoStatus.INDEXED)
         .order_by(distance)
         .limit(limit)
     )
