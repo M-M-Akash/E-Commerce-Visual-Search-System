@@ -14,8 +14,9 @@ Photo in → detect fashion items → embed each crop → the most similar produ
 - **Prediction.** The query photo is searched item by item: detect, crop, embed, then nearest
   neighbours within the same category. There is no separate re-ranking model; results are only
   filtered (indexed rows, score above `SEARCH_MIN_SCORE`).
-- **Training (planned).** The anchor and the positive of a product are a training pair. The pairs
-  are already stored; fine-tuning the encoder and re-indexing with it are not implemented yet.
+- **Training.** The anchor and the positive of a product are a training pair. The pairs
+  are stored, the encoder's quality on them can be [measured](#measuring-the-encoder), and its last
+  layer [fine-tuned](#fine-tuning-the-encoder). Putting a fine-tuned model live is not implemented yet.
 
 ## The models
 
@@ -49,8 +50,8 @@ connected layer that shrinks its 1024 features to a 128-number embedding.
 
 **Training data.** About 290,000 pairs of the same item: a crop detected in a user's post
 ([onthelook](https://onthelook.co.kr/), [KREAM](https://kream.co.kr)) and the product's thumbnail.
-They cover six categories: top, bottom, outer, shoes, bag and hat. Dresses are not among them, so
-expect weaker matches there. Datasets:
+The author names six categories: top, bottom, outer, shoes, bag and hat. The KREAM data does contain
+dresses, but very few (53 of the first 36,470 rows), so matches may be weaker there. Datasets:
 [onthelook](https://huggingface.co/datasets/yainage90/onthelook-fashion-anchor-positive-images),
 [KREAM](https://huggingface.co/datasets/yainage90/kream-fashion-anchor-positive-images).
 
@@ -103,7 +104,7 @@ The image runs the models on the CPU. A GPU image is not set up yet.
 ## Run from source
 
 ```shell
-uv sync                                        # Python 3.12, API + dev + notebook deps
+uv sync                                        # Python 3.12, all dependency groups
 cp .env.example .env                           # then set AUTH_JWT_SECRET and STORAGE_*
 docker compose up -d                           # Postgres :5434, Redis :6379
 uv run alembic upgrade head                    # create/upgrade the schema
@@ -189,6 +190,79 @@ New migration: change a model, then `uv run alembic revision --autogenerate -m "
 read the generated file, and `uv run alembic upgrade head`. `uv run alembic check` shows drift.
 Lint: `uv run ruff check --fix src tests && uv run ruff format src tests`.
 
+## Measuring the encoder
+
+```shell
+docker compose --profile training up -d mlflow   # charts at http://localhost:5000
+uv run python -m src.training.evaluate
+```
+
+For every product with both photos, this searches with the anchor and looks at which position the
+product itself comes back, among all products of its category. It only reads the store. The score is
+nDCG@10: 1.0 if the right product is first, 0.63 if second, 0.5 if third, 0 after the tenth.
+
+- A product alone in its category is left out: it always comes first, whatever the encoder does.
+- nDCG falls as a category grows, because there is more to confuse. The `of 100` score imagines at most
+  100 products per category, so it falls only if the encoder does worse on the products themselves.
+- Below 100 measured pairs the score is mostly chance.
+- Detection and `SEARCH_MIN_SCORE` are not part of it: anchors are already cropped to the item.
+
+Each run adds a point to the charts in MLflow: experiment `encoder-quality`, run `store`, tab "Model
+metrics" (choose "Model training" at the top left to find it). `ndcg/all` is the main one; `ndcg/<category>` shows a category that gets worse unnoticed in the
+average, `ndcg_fixed_catalogue/all` is the `of 100` score, and `pairs/all` says how far to trust them.
+`docker compose --profile training stop mlflow` stops it and keeps the history.
+
+## Fine-tuning the encoder
+
+```shell
+docker compose --profile app stop api worker     # if running: training needs over 1 GB of memory
+docker compose --profile training up -d mlflow
+uv run python -m src.training.train
+```
+
+Trains the encoder's last layer (1024 → 128) on all products with both photos, always starting from
+the published model. The Swin part stays frozen, so it takes seconds once every photo has passed
+through it. It changes nothing in search until you [put the result live](#putting-a-model-live).
+
+The new model is compared with the live one, only on pairs the new one was not trained on. A live
+model that was fine-tuned before has seen the earlier pairs, so it looks better on those than it is;
+the report says how many of the tested pairs that affects.
+
+
+- **Below 500 pairs** the result is a `trial`: it trains and tests in up to 5 rounds that together test
+  every pair, then trains the saved layer on all of them. It says little about
+  other products.
+- **From 500 pairs** a fixed 20% is never trained on. The result is `better` if the gain is larger than
+  chance and no category gets clearly worse, otherwise `not better`.
+
+Each training is a run in MLflow's experiment `encoder-training`, with its scores, settings, label, the
+trained layer, the product ids it used, and `learning_curve` (from 100 training pairs): the score after
+training on 25, 50, 75 and 100% of the pairs. If it is still rising at 100, more pairs will help.
+"System metrics" shows the whole computer; `peak_memory_mb` is the training alone.
+
+Settings and limits are `TRAINING_*` variables, listed in `src/training/config.py`.
+
+## Putting a model live
+
+```shell
+uv run python -m src.encoders.deploy approve     # the newest training, or: approve <MLflow run id>
+uv run python -m src.encoders.deploy status      # which version is live, how far a new one is
+uv run python -m src.encoders.deploy rollback    # back to the previous version; again returns to the newer
+uv run python -m src.encoders.deploy cancel      # stop a version that is still being prepared
+```
+
+`approve` shows the training's result and asks you to type `yes`. The worker then embeds every product
+with the new version in small batches, while search keeps using the live one. When no product is
+missing, search switches by itself, without a restart. Expect about 40 minutes per 10,000 products,
+plus downloading the photos.
+
+- **Going back is instant:** the previous version's vectors are kept, also for new uploads, until you
+  approve the next model.
+- **An unreadable photo holds up the switch.** `status` names the product, and it is tried again every
+  few minutes. Delete the product or `cancel`.
+- **Minimum score:** a version uses `SEARCH_MIN_SCORE` unless you give it its own, for example
+  `approve --min-score 0.25`. `approve` warns you if right products would score below it.
+
 ## Web pages (React)
 
 The search page shows the detected boxes first, then fills in matches item by item, using
@@ -213,6 +287,8 @@ npm run build          # static files in frontend/dist, for nginx to serve
 | `src/indexing/` | Arq queue, `index_positive` job, `sweep` cron, worker settings |
 | `src/vendors/` | `vendor` table, sign-up, login (JWT), `CurrentVendor` dependency, `remove` command |
 | `src/catalog/` | `product`, `positive_image`, `anchor_image` tables (with the vectors), similarity query, `/products` endpoints |
+| `src/encoders/` | `encoder_version` table, `deploy` command: put a fine-tuned model live, go back |
+| `src/training/` | `evaluate` command (nDCG on the store's pairs) and `train` command (fine-tunes the last layer); both record in MLflow |
 | `frontend/` | Search page (`index.html`), products page (`products.html`), nginx config |
 | `src/database.py` | Async engine/session, naming conventions |
 | `migrations/` | Alembic (async template), files named `YYYY-MM-DD_slug.py` |
@@ -222,11 +298,16 @@ npm run build          # static files in frontend/dist, for nginx to serve
 - **Inference concurrency.** Models run on a dedicated pool of `ML_INFERENCE_WORKERS` threads,
   not Starlette's 40-thread default pool. Torch already uses every core for one forward pass,
   so more concurrent passes only add contention. Scale with more processes/replicas.
-- **The vector is a column of `positive_image`**, saved in the same update that marks the row
+- **Vectors are columns of `positive_image`**, saved in the same update that marks the row
   `indexed`, and deleted with it. There is no second store to keep in step.
+- **There are two vector columns, one per encoder version in use** (live, and the previous or next
+  one). One row says which version is live; each search reads it, then uses that version's layer,
+  column and minimum score together, so it never compares vectors of two versions.
+- **Versions differ only in the last layer.** They share the Swin part, so a second version costs
+  almost no memory and one pass of a photo gives the vectors of both.
 - **Search is one query**: indexed rows of the category, ordered by cosine distance. Each category
-  has its own HNSW index, so a search never walks other categories' vectors; a new category needs
-  its index in a migration. The query turns on `hnsw.iterative_scan`, because one scan otherwise
+  has its own HNSW index per vector column, so a search never walks other categories' vectors; a new category needs
+  its indexes in a migration. The query turns on `hnsw.iterative_scan`, because one scan otherwise
   returns at most 40 rows.
 - **A positive is a state machine** (`pending → processing → indexed | failed`). Each transition
   is one conditional `UPDATE`, so the API, workers and sweeper can't race a row into a bad state.
@@ -245,4 +326,6 @@ npm run build          # static files in frontend/dist, for nginx to serve
 - **Categories** are a `StrEnum` stored as VARCHAR + CHECK. The app refuses to start if the
   detector's labels and `Category` differ.
 - **One transform for everything.** Uploads are embedded by the same encoder and transform as
-  query crops. If you change the model or transform, every positive must be re-indexed.
+  query crops. If you change the Swin part or the transform, every positive must be
+  re-indexed and fine-tuned versions discarded. Both published models are pinned to exact revisions,
+  so an update by their author can't cause that.

@@ -46,10 +46,15 @@ notebook = [
     "matplotlib>=3.10.9",
     "tqdm>=4.70.2",
 ]
+# The MLflow client, for `src/training`. The server runs in Docker, keep both on one version.
+training = [
+    "mlflow-skinny==3.19.0",
+    "psutil>=7",
+]
 
 [tool.uv]
-# `uv sync` installs all three locally; the Docker image installs only the runtime and "export".
-default-groups = ["dev", "export", "notebook"]
+# `uv sync` installs all four locally; the Docker image installs only the runtime and "export".
+default-groups = ["dev", "export", "notebook", "training"]
 
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }

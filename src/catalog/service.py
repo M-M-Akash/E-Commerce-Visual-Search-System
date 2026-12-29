@@ -1,15 +1,17 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import numpy as np
-from sqlalchemy import bindparam, delete, func, or_, select, text, update
+from sqlalchemy import ColumnElement, bindparam, delete, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from src.catalog.constants import IMAGE_EXTENSIONS, Category, PhotoKind, PhotoStatus
 from src.catalog.exceptions import DuplicatePhoto, PhotoExists, ProductBusy
 from src.catalog.models import AnchorImage, PositiveImage, Product
+from src.encoders.models import EncoderVersion
 from src.storage.service import ObjectStorage
 
 Photo = PositiveImage | AnchorImage
@@ -175,14 +177,74 @@ async def create_pending_photo(
     return photo, replaced - {storage_key}
 
 
+def vector_columns(
+    version: EncoderVersion,
+) -> tuple[InstrumentedAttribute, InstrumentedAttribute]:
+    """Where a version's vectors are, and the column that says which version made them."""
+    return (
+        getattr(PositiveImage, f"embedding_{version.slot}"),
+        getattr(PositiveImage, f"embedding_{version.slot}_version"),
+    )
+
+
+def vector_values(vectors: Mapping[EncoderVersion, np.ndarray]) -> dict[str, Any]:
+    """The columns to store for a photo's vectors."""
+    values: dict[str, Any] = {}
+    for version, embedding in vectors.items():
+        vector, made_by = vector_columns(version)
+        values |= {vector.key: embedding, made_by.key: version.id}
+    return values
+
+
+def _without_vector(version: EncoderVersion) -> tuple[ColumnElement[bool], ...]:
+    _, made_by = vector_columns(version)
+    return PositiveImage.status == PhotoStatus.INDEXED, made_by.is_distinct_from(version.id)
+
+
+async def count_without_vector(session: AsyncSession, version: EncoderVersion) -> int:
+    """Searchable products that this version could not find."""
+    query = select(func.count()).select_from(PositiveImage).where(*_without_vector(version))
+    return await session.scalar(query) or 0
+
+
+async def list_without_vector(
+    session: AsyncSession, version: EncoderVersion, *, after_id: int, limit: int
+) -> list[PositiveImage]:
+    rows = await session.scalars(
+        select(PositiveImage)
+        .where(*_without_vector(version), PositiveImage.id > after_id)
+        .order_by(PositiveImage.id)
+        .limit(limit)
+    )
+    return list(rows)
+
+
+async def store_vector(
+    session: AsyncSession, photo_id: int, version: EncoderVersion, embedding: np.ndarray
+) -> None:
+    """For a photo that is searchable already. Does nothing if it was deleted meanwhile."""
+    await session.execute(
+        update(PositiveImage)
+        .where(PositiveImage.id == photo_id, PositiveImage.status == PhotoStatus.INDEXED)
+        # Nothing changed for the vendor, so keep `updated_at`.
+        .values(updated_at=PositiveImage.updated_at, **vector_values({version: embedding}))
+    )
+
+
 async def find_similar(
-    session: AsyncSession, category: Category, embedding: np.ndarray, limit: int
+    session: AsyncSession,
+    category: Category,
+    embedding: np.ndarray,
+    limit: int,
+    version: EncoderVersion,
 ) -> list[tuple[PositiveImage, float]]:
-    """Indexed positives of the category with their cosine similarity, most similar first."""
+    """Indexed positives of the category with their cosine similarity, most similar first.
+    `embedding` must come from the same encoder version."""
     # Without this an HNSW scan returns at most `hnsw.ef_search` (40) rows, fewer than a
     # search may ask for. Lasts until the end of the transaction.
     await session.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
-    distance = PositiveImage.embedding.cosine_distance(embedding)
+    vector, made_by = vector_columns(version)
+    distance = vector.cosine_distance(embedding)
     # Written into the SQL, not sent as a parameter: Postgres can only pick the category's
     # index if it sees which category is asked for when it plans the query.
     this_category = bindparam(
@@ -190,7 +252,11 @@ async def find_similar(
     )
     rows = await session.execute(
         select(PositiveImage, distance)
-        .where(PositiveImage.category == this_category, PositiveImage.status == PhotoStatus.INDEXED)
+        .where(
+            PositiveImage.category == this_category,
+            PositiveImage.status == PhotoStatus.INDEXED,
+            made_by == version.id,
+        )
         .order_by(distance)
         .limit(limit)
     )

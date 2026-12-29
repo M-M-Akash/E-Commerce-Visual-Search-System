@@ -6,9 +6,10 @@ ctx keys (set by the worker's on_startup): models, runner, storage, redis.
 
 import hashlib
 import logging
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import numpy as np
 from arq import Retry
 from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import func
@@ -17,9 +18,10 @@ from src.catalog import service as catalog_service
 from src.catalog.constants import PhotoKind, PhotoStatus
 from src.catalog.models import PositiveImage
 from src.database import SessionFactory
+from src.encoders import service as encoder_service
+from src.encoders.constants import VersionState
 from src.indexing import service as indexing_service
 from src.indexing.config import indexing_settings
-from src.ml.config import ml_settings
 from src.ml.exceptions import InvalidImage
 from src.storage.service import ObjectNotFound, ObjectTooLarge
 
@@ -52,23 +54,13 @@ async def _record_failure(photo_id: int, error: str, *, will_retry: bool) -> Non
         await session.commit()
 
 
-async def _embed(ctx: dict[str, Any], photo: PositiveImage) -> dict[str, Any]:
-    """Download, check and embed. Returns the columns to store. They include both the
-    embedding and INDEXED, so search never sees one without the other."""
+async def _read(ctx: dict[str, Any], photo: PositiveImage) -> tuple[np.ndarray, int, int]:
+    """Download, check and pass through Swin: (output, width, height)."""
     data = await ctx["storage"].download(photo.storage_key, indexing_settings.MAX_IMAGE_BYTES)
     # The client sent the hash, so duplicates could be hidden behind a wrong one.
     if hashlib.sha256(data).hexdigest() != photo.sha256:
         raise HashMismatch()
-    vector, width, height = await ctx["runner"].run(ctx["models"].embed_product_photo, data)
-    return {
-        "status": PhotoStatus.INDEXED,
-        "embedding": vector,
-        "width": width,
-        "height": height,
-        "error": None,
-        "embedding_model": ml_settings.ENCODER_CHECKPOINT,
-        "indexed_at": func.now(),
-    }
+    return await ctx["runner"].run(ctx["models"].photo_output, data)
 
 
 async def index_positive(ctx: dict[str, Any], photo_id: int) -> str:
@@ -82,7 +74,7 @@ async def index_positive(ctx: dict[str, Any], photo_id: int) -> str:
         return "skipped"
 
     try:
-        values = await _embed(ctx, photo)
+        output, width, height = await _read(ctx, photo)
     except tuple(PERMANENT_ERRORS) as exc:
         logger.warning("Positive %s failed permanently: %r", photo_id, exc)
         await _record_failure(photo_id, PERMANENT_ERRORS[type(exc)], will_retry=False)
@@ -98,11 +90,79 @@ async def index_positive(ctx: dict[str, Any], photo_id: int) -> str:
         return "failed"
 
     async with SessionFactory() as session:
-        updated = await catalog_service.update_processing(session, photo_id, **values)
+        # Locked until the commit, so no switch can happen to a version that misses this photo.
+        versions = await encoder_service.lock_in_use(session)
+        published = ctx["models"].last_layer
+        vectors = {
+            version: (await encoder_service.load_layer(session, version, published)).embed(output)
+            for version in versions.values()
+        }
+        # The vectors and INDEXED together, so search never sees one without the other.
+        updated = await catalog_service.update_processing(
+            session,
+            photo_id,
+            status=PhotoStatus.INDEXED,
+            width=width,
+            height=height,
+            error=None,
+            indexed_at=func.now(),
+            **catalog_service.vector_values(vectors),
+        )
         await session.commit()
     if not updated:
         return "deleted while processing"
     return str(PhotoStatus.INDEXED)
+
+
+async def prepare_version(ctx: dict[str, Any], version_id: int, after_id: int) -> str:
+    """Embed the next products with a new encoder version, then queue the batch after them.
+    When none is left, search switches to it. Photos that fail are left for the next start."""
+    async with SessionFactory() as session:
+        version = await encoder_service.get_by_state(session, VersionState.PREPARING)
+        if version is None or version.id != version_id:
+            return "cancelled or already live"
+        layer = await encoder_service.load_layer(session, version, ctx["models"].last_layer)
+        photos = await catalog_service.list_without_vector(
+            session, version, after_id=after_id, limit=indexing_settings.PREPARE_BATCH_SIZE
+        )
+    error = version.error if after_id else None
+    for photo in photos:
+        try:
+            output, _, _ = await _read(ctx, photo)
+        except (*PERMANENT_ERRORS, *TRANSIENT_ERRORS) as exc:
+            reason = PERMANENT_ERRORS.get(type(exc), f"{type(exc).__name__}: {exc}")
+            error = f"Product {photo.product_id}: {reason}"
+            logger.warning("Version %s, %s", version_id, error)
+            continue
+        async with SessionFactory() as session:
+            # If it was cancelled, its column may be another version's by now.
+            in_use = await encoder_service.lock_in_use(session)
+            if version_id not in {v.id for v in in_use.values()}:
+                return "cancelled"
+            await catalog_service.store_vector(session, photo.id, version, layer.embed(output))
+            await session.commit()
+
+    async with SessionFactory() as session:
+        await encoder_service.note_progress(session, version_id, error)
+        await session.commit()
+        if photos:
+            await indexing_service.enqueue_prepare(ctx["redis"], version_id, photos[-1].id)
+            return f"embedded up to photo {photos[-1].id}"
+        switched = await encoder_service.switch_to_prepared(session, version_id)
+        await session.commit()
+    if switched:
+        logger.info("Encoder version %s is live", version_id)
+        return "live"
+    return "some products are still missing"
+
+
+async def _restart_stopped_prepare(ctx: dict[str, Any]) -> bool:
+    async with SessionFactory() as session:
+        version = await encoder_service.get_by_state(session, VersionState.PREPARING)
+    retry_after = timedelta(minutes=indexing_settings.PREPARE_RETRY_MINUTES)
+    if version is None or version.updated_at > datetime.now(UTC) - retry_after:
+        return False
+    return await indexing_service.enqueue_prepare(ctx["redis"], version.id)
 
 
 async def sweep(ctx: dict[str, Any]) -> dict[str, int]:
@@ -132,6 +192,8 @@ async def sweep(ctx: dict[str, Any]) -> dict[str, int]:
         await session.commit()
 
     result = {"requeued": requeued, "gave_up": gave_up, "abandoned": abandoned}
+    if await _restart_stopped_prepare(ctx):
+        logger.info("Sweep: continuing with the new encoder version")
     if any(result.values()):
         logger.info("Sweep: %s", result)
     return result

@@ -53,8 +53,8 @@ async def vectors(*photo_ids: int) -> list[np.ndarray]:
     """The stored embeddings of those of the photos that have one."""
     async with SessionFactory() as session:
         rows = await session.scalars(
-            select(PositiveImage.embedding).where(
-                PositiveImage.id.in_(photo_ids), PositiveImage.embedding.is_not(None)
+            select(PositiveImage.embedding_a).where(
+                PositiveImage.id.in_(photo_ids), PositiveImage.embedding_a.is_not(None)
             )
         )
         return [np.asarray(row) for row in rows]
@@ -97,7 +97,8 @@ async def test_positive_is_indexed_and_searchable(
 
     # The stored vector is the encoder's embedding of exactly this file.
     [vector] = await vectors(photo["id"])
-    expected, _, _ = app.state.models.embed_product_photo(shoe)
+    output, _, _ = app.state.models.photo_output(shoe)
+    expected = app.state.models.last_layer.embed(output)
     cosine = vector @ expected / (np.linalg.norm(vector) * np.linalg.norm(expected))
     assert cosine > 0.999
 
@@ -140,8 +141,11 @@ async def test_anchor_is_finished_once_uploaded(client: AsyncClient, http: Async
     assert (await client.post(photo_url(anchor, "anchor") + "/complete")).status_code == 409
 
 
-def test_worker_has_one_job_and_no_detector(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert [f.name for f in worker.WorkerSettings.functions] == ["index_positive"]
+def test_worker_jobs_and_no_detector(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert [f.name for f in worker.WorkerSettings.functions] == [
+        "index_positive",
+        "prepare_version",
+    ]
 
     class Loaded(Exception):
         pass

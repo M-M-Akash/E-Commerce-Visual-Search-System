@@ -68,6 +68,10 @@ async def _remove_old_rows(url: str) -> None:
     try:
         if await conn.fetchval("SELECT to_regclass('vendor')"):
             await conn.execute("TRUNCATE vendor CASCADE")
+        if await conn.fetchval("SELECT to_regclass('encoder_version')"):
+            # An interrupted run may have left another version live.
+            await conn.execute("DELETE FROM encoder_version WHERE id <> 1")
+            await conn.execute("UPDATE encoder_version SET state = 'live'")
     finally:
         await conn.close()
 

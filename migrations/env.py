@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from src.catalog import models as catalog_models  # noqa: F401  (registers tables)
 from src.config import settings
 from src.database import metadata
+from src.encoders import models as encoder_models  # noqa: F401
 from src.vendors import models as vendor_models  # noqa: F401
 
 # this is the Alembic Config object, which provides

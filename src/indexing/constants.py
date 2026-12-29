@@ -1,4 +1,5 @@
 INDEX_POSITIVE_TASK = "index_positive"
+PREPARE_VERSION_TASK = "prepare_version"
 
 
 def index_job_id(photo_id: int) -> str:

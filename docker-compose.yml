@@ -91,6 +91,39 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # Charts of the encoder's quality. Only for training, so started by name:
+  # `docker compose --profile training up -d mlflow`, then http://localhost:5000. No login: keep private.
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.19.0   # same version as mlflow-skinny in pyproject.toml
+    profiles: [training]
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --workers=1
+      - --backend-store-uri=sqlite:////mlflow/mlflow.db
+      - --artifacts-destination=/mlflow/artifacts
+    environment:
+      MLFLOW_DISABLE_TELEMETRY: "true"
+      # Background jobs we don't use. Their 8 processes need more than 1 GB.
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - mlflow_data:/mlflow
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:5000/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    mem_limit: 1g
+    restart: unless-stopped
+
   redis:
     image: redis:7.4-alpine
     ports:
@@ -108,5 +141,6 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  mlflow_data:
   models_data:
   hf_cache:

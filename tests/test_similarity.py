@@ -13,6 +13,8 @@ from src.catalog import service
 from src.catalog.constants import Category, PhotoStatus
 from src.catalog.models import PositiveImage, Product
 from src.database import SessionFactory
+from src.encoders.constants import PUBLISHED_VERSION
+from src.encoders.service import get_live
 from src.ml.constants import EMBEDDING_DIM
 from src.vendors.models import Vendor
 
@@ -45,7 +47,8 @@ async def add_rows(session: AsyncSession, category: Category, vectors: np.ndarra
             sha256=str(product.id),
             content_type="image/jpeg",
             status=PhotoStatus.INDEXED,
-            embedding=vector,
+            embedding_a=vector,
+            embedding_a_version=PUBLISHED_VERSION,
         )
         for product, vector in zip(products, vectors, strict=True)
     ]
@@ -59,7 +62,7 @@ async def test_same_order_and_scores_as_comparing_directly(session: AsyncSession
     query = random.normal(size=EMBEDDING_DIM)
 
     stored = await session.execute(
-        select(PositiveImage.id, PositiveImage.embedding).where(
+        select(PositiveImage.id, PositiveImage.embedding_a).where(
             PositiveImage.category == Category.HAT, PositiveImage.status == PhotoStatus.INDEXED
         )
     )
@@ -69,7 +72,7 @@ async def test_same_order_and_scores_as_comparing_directly(session: AsyncSession
         cosine[photo_id] = vector @ query / (np.linalg.norm(vector) * np.linalg.norm(query))
     expected = sorted(cosine, key=cosine.get, reverse=True)[:10]
 
-    found = await service.find_similar(session, Category.HAT, query, 10)
+    found = await service.find_similar(session, Category.HAT, query, 10, await get_live(session))
 
     assert [photo.id for photo, _ in found] == expected
     assert [score for _, score in found] == pytest.approx([cosine[i] for i in expected], abs=1e-5)
@@ -93,18 +96,18 @@ async def test_search_walks_the_categorys_own_index(session: AsyncSession) -> No
         lambda conn, cursor, statement, parameters, *_: sent.append((statement, parameters)),
     )
 
-    found = await service.find_similar(session, Category.HAT, query, 50)
+    found = await service.find_similar(session, Category.HAT, query, 50, await get_live(session))
 
     assert len(found) == 50
     assert {photo.category for photo, _ in found} == {Category.HAT}
     statement, parameters = sent[-1]  # the query itself, as it went to Postgres
     plan = await connection.exec_driver_sql(f"EXPLAIN {statement}", parameters)
-    assert "positive_image_embedding_hat_idx" in "\n".join(plan.scalars())
+    assert "positive_image_embedding_a_hat_idx" in "\n".join(plan.scalars())
 
 
 async def test_indexed_needs_an_embedding(session: AsyncSession) -> None:
     [photo_id] = await add_rows(session, Category.BAG, random.normal(size=(1, EMBEDDING_DIM)))
     with pytest.raises(IntegrityError, match="indexed_has_embedding"):
         await session.execute(
-            update(PositiveImage).where(PositiveImage.id == photo_id).values(embedding=None)
+            update(PositiveImage).where(PositiveImage.id == photo_id).values(embedding_a=None)
         )

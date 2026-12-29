@@ -13,7 +13,14 @@ from torch.export import Dim
 
 from src.ml.backends import load_torch_detector, load_torch_encoder, onnx_source
 from src.ml.config import MLConfig, ml_settings
-from src.ml.constants import DETECTOR_ONNX, ENCODER_INPUT_SIZE, ENCODER_ONNX, ONNX_SOURCE_FILE
+from src.ml.constants import (
+    DETECTOR_ONNX,
+    ENCODER_INPUT_SIZE,
+    ENCODER_ONNX,
+    LAST_LAYER_FILE,
+    ONNX_SOURCE_FILE,
+)
+from src.ml.encoder import LastLayer
 
 
 class _Detector(nn.Module):
@@ -30,14 +37,24 @@ class _Detector(nn.Module):
         return outputs.logits, outputs.pred_boxes
 
 
+class _Swin(nn.Module):
+    def __init__(self, swin: nn.Module) -> None:
+        super().__init__()
+        self.swin = swin
+
+    def forward(self, pixel_values: torch.Tensor) -> torch.Tensor:
+        return self.swin(pixel_values).pooler_output
+
+
 def is_exported(settings: MLConfig) -> bool:
-    """True when both files already match the configured checkpoints."""
+    """True when the files already match the configured checkpoints."""
     source_file = settings.ONNX_DIR / ONNX_SOURCE_FILE
     return (
         source_file.exists()
         and json.loads(source_file.read_text()) == onnx_source(settings)
         and (settings.ONNX_DIR / DETECTOR_ONNX).exists()
         and (settings.ONNX_DIR / ENCODER_ONNX).exists()
+        and (settings.ONNX_DIR / LAST_LAYER_FILE).exists()
     )
 
 
@@ -57,12 +74,15 @@ def export(settings: MLConfig) -> None:
         dynamo=True,
         external_data=False,
     )
+    encoder = load_torch_encoder(settings)
+    last_layer = LastLayer.from_torch(encoder.embedding_layer)
+    (settings.ONNX_DIR / LAST_LAYER_FILE).write_bytes(last_layer.to_bytes())
     torch.onnx.export(
-        load_torch_encoder(settings),
+        _Swin(encoder.swin),
         (torch.randn(2, 3, ENCODER_INPUT_SIZE, ENCODER_INPUT_SIZE),),
         settings.ONNX_DIR / ENCODER_ONNX,
         input_names=["pixel_values"],
-        output_names=["embeddings"],
+        output_names=["swin_output"],
         dynamic_shapes=({0: Dim("batch", min=1, max=1024)},),
         dynamo=True,
         external_data=False,

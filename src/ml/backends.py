@@ -13,8 +13,8 @@ import torch
 from transformers import AutoModelForObjectDetection
 
 from src.ml.config import MLConfig
-from src.ml.constants import DETECTOR_ONNX, ENCODER_ONNX, ONNX_SOURCE_FILE
-from src.ml.encoder import ImageEncoder
+from src.ml.constants import DETECTOR_ONNX, ENCODER_ONNX, LAST_LAYER_FILE, ONNX_SOURCE_FILE
+from src.ml.encoder import ImageEncoder, LastLayer
 
 
 class Backend(Protocol):
@@ -24,8 +24,10 @@ class Backend(Protocol):
         """Returns (logits, pred_boxes) on the CPU."""
         ...
 
-    def encode(self, batch: torch.Tensor) -> torch.Tensor:
-        """Returns L2-normalised embeddings on the CPU."""
+    last_layer: LastLayer  # as published
+
+    def swin_outputs(self, batch: torch.Tensor) -> torch.Tensor:
+        """Everything of the encoder but its last layer, on the CPU."""
         ...
 
 
@@ -51,7 +53,9 @@ class TorchBackend:
     def __init__(self, settings: MLConfig, *, load_detector: bool) -> None:
         self.device = torch.device(settings.DEVICE)
         self.detector = load_torch_detector(settings).to(self.device) if load_detector else None
-        self.encoder = load_torch_encoder(settings).to(self.device)
+        encoder = load_torch_encoder(settings)
+        self.last_layer = LastLayer.from_torch(encoder.embedding_layer)
+        self.swin = encoder.swin.to(self.device)
 
     def detect(
         self, pixel_values: torch.Tensor, pixel_mask: torch.Tensor
@@ -62,9 +66,9 @@ class TorchBackend:
             )
         return outputs.logits.cpu(), outputs.pred_boxes.cpu()
 
-    def encode(self, batch: torch.Tensor) -> torch.Tensor:
+    def swin_outputs(self, batch: torch.Tensor) -> torch.Tensor:
         with torch.inference_mode():
-            return self.encoder(batch.to(self.device)).cpu()
+            return self.swin(batch.to(self.device)).pooler_output.cpu()
 
 
 def onnx_source(settings: MLConfig) -> dict[str, str | None]:
@@ -75,6 +79,7 @@ def onnx_source(settings: MLConfig) -> dict[str, str | None]:
         "detector_revision": settings.DETECTOR_REVISION,
         "encoder": settings.ENCODER_CHECKPOINT,
         "encoder_revision": settings.ENCODER_REVISION,
+        "encoder_output": "swin",  # files from before the last layer was split off differ here
     }
 
 
@@ -88,6 +93,7 @@ class OnnxBackend:
             )
         self.detector = self._session(settings.ONNX_DIR / DETECTOR_ONNX) if load_detector else None
         self.encoder = self._session(settings.ONNX_DIR / ENCODER_ONNX)
+        self.last_layer = LastLayer.from_bytes((settings.ONNX_DIR / LAST_LAYER_FILE).read_bytes())
 
     @staticmethod
     def _session(path: Path) -> ort.InferenceSession:
@@ -107,9 +113,9 @@ class OnnxBackend:
         )
         return torch.from_numpy(logits), torch.from_numpy(boxes)
 
-    def encode(self, batch: torch.Tensor) -> torch.Tensor:
-        (embeddings,) = self.encoder.run(["embeddings"], {"pixel_values": batch.numpy()})
-        return torch.from_numpy(embeddings)
+    def swin_outputs(self, batch: torch.Tensor) -> torch.Tensor:
+        (outputs,) = self.encoder.run(["swin_output"], {"pixel_values": batch.numpy()})
+        return torch.from_numpy(outputs)
 
 
 def create_backend(settings: MLConfig, *, load_detector: bool) -> Backend:

@@ -10,9 +10,10 @@ class MLConfig(BaseSettings):
 
     DETECTOR_CHECKPOINT: str = "yainage90/fashion-object-detection"
     ENCODER_CHECKPOINT: str = "yainage90/fashion-image-feature-extractor"
-    # Pin to a commit hash in production so a hub push can't silently change embeddings.
-    DETECTOR_REVISION: str | None = None
-    ENCODER_REVISION: str | None = None
+    # Exact versions, so that an update by the author can't silently change the vectors. Another
+    # encoder means embedding every product again and discarding all fine-tuned versions.
+    DETECTOR_REVISION: str | None = "fb0a4ff27adfe56500ab4d36e2586436eb1d2979"
+    ENCODER_REVISION: str | None = "9ca8b23b69397f42f2b48c627a879a241a2e9a30"
     HF_OFFLINE: bool = False
 
     # Where the models run. "cpu" serves them with ONNX Runtime (about 30% faster than PyTorch

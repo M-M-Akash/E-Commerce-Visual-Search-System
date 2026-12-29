@@ -23,5 +23,11 @@ class IndexingConfig(BaseSettings):
     STUCK_AFTER_MINUTES: int = Field(default=15, ge=1)
     ABANDONED_AFTER_HOURS: int = Field(default=24, ge=1)
 
+    # Embedding every product with a new encoder version. Small batches: uploads that arrive in
+    # between are handled before the next batch.
+    PREPARE_BATCH_SIZE: int = Field(default=20, ge=1)
+    # Start over if it made no progress for this long. Also retries photos that failed.
+    PREPARE_RETRY_MINUTES: int = Field(default=5, ge=1)
+
 
 indexing_settings = IndexingConfig()

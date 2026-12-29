@@ -18,7 +18,9 @@ def _analyze(models: VisualSearchModels) -> list[tuple[list[Detection], np.ndarr
     results = []
     for photo in PHOTOS:
         image, detections = models.decode_and_detect(photo.read_bytes())
-        results.append((detections, models.embed_items(image, detections)))
+        results.append(
+            (detections, models.last_layer.embed(models.item_outputs(image, detections)))
+        )
     return results
 
 

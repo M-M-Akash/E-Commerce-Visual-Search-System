@@ -2,8 +2,8 @@
 
     uv run arq src.indexing.worker.WorkerSettings
 
-It embeds positives and stores the vectors in Postgres. Anchors need no processing. Scale by running
-more worker processes.
+It embeds positives and stores the vectors in Postgres, and does so again for a new encoder
+version. Anchors need no processing. Scale by running more worker processes.
 """
 
 import asyncio
@@ -15,9 +15,9 @@ from arq import cron, func
 
 from src.database import engine
 from src.indexing.config import indexing_settings
-from src.indexing.constants import INDEX_POSITIVE_TASK
+from src.indexing.constants import INDEX_POSITIVE_TASK, PREPARE_VERSION_TASK
 from src.indexing.service import redis_settings
-from src.indexing.tasks import index_positive, sweep
+from src.indexing.tasks import index_positive, prepare_version, sweep
 from src.ml.config import ml_settings
 from src.ml.runner import InferenceRunner
 from src.ml.service import VisualSearchModels
@@ -54,7 +54,9 @@ class WorkerSettings:
             name=INDEX_POSITIVE_TASK,
             max_tries=indexing_settings.MAX_TRIES,
             timeout=indexing_settings.JOB_TIMEOUT_SECONDS,
-        )
+        ),
+        # Never retried by Arq: `sweep` starts it again.
+        func(prepare_version, name=PREPARE_VERSION_TASK, max_tries=1, timeout=600),
     ]
     cron_jobs = [cron(sweep, minute=set(range(0, 60, 5)), run_at_startup=True)]
     on_startup = startup

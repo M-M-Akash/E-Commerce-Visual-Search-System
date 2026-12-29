@@ -19,7 +19,8 @@ from transformers import AutoConfig, AutoImageProcessor
 
 from src.ml.backends import create_backend
 from src.ml.config import MLConfig
-from src.ml.constants import EMBEDDING_DIM, ENCODER_INPUT_SIZE
+from src.ml.constants import ENCODER_INPUT_SIZE, SWIN_OUTPUT_DIM
+from src.ml.encoder import LastLayer
 from src.ml.exceptions import InvalidImage
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,23 @@ class Detection:
     category: str
     score: float
     box: tuple[float, float, float, float]  # x1, y1, x2, y2 in original-image pixels
+
+
+def load_encoder_transform(settings: MLConfig) -> T.Compose:
+    """Photo → encoder input. The same for product photos, query crops and training."""
+    processor = AutoImageProcessor.from_pretrained(
+        settings.ENCODER_CHECKPOINT,
+        revision=settings.ENCODER_REVISION,
+        local_files_only=settings.HF_OFFLINE,
+        use_fast=False,
+    )
+    return T.Compose(
+        [
+            T.Resize((ENCODER_INPUT_SIZE, ENCODER_INPUT_SIZE)),
+            T.ToTensor(),
+            T.Normalize(mean=processor.image_mean, std=processor.image_std),
+        ]
+    )
 
 
 class VisualSearchModels:
@@ -63,21 +81,8 @@ class VisualSearchModels:
                 local_files_only=offline,
             ).id2label
 
-        encoder_processor = AutoImageProcessor.from_pretrained(
-            settings.ENCODER_CHECKPOINT,
-            revision=settings.ENCODER_REVISION,
-            local_files_only=offline,
-            use_fast=False,
-        )
         self.backend = create_backend(settings, load_detector=load_detector)
-        # Must stay identical to the transform used to embed the product photos.
-        self.encoder_transform = T.Compose(
-            [
-                T.Resize((ENCODER_INPUT_SIZE, ENCODER_INPUT_SIZE)),
-                T.ToTensor(),
-                T.Normalize(mean=encoder_processor.image_mean, std=encoder_processor.image_std),
-            ]
-        )
+        self.encoder_transform = load_encoder_transform(settings)
         logger.info(
             "Models loaded in %.1fs (%s with %s, threads=%d)",
             time.perf_counter() - started,
@@ -139,11 +144,17 @@ class VisualSearchModels:
             )
         return detections
 
-    def embed(self, images: list[Image.Image]) -> np.ndarray:
+    @property
+    def last_layer(self) -> LastLayer:
+        """The published one. Which one search uses: `src.encoders.service`."""
+        return self.backend.last_layer
+
+    def swin_outputs(self, images: list[Image.Image]) -> np.ndarray:
+        """One row per image, for `LastLayer.embed`."""
         if not images:
-            return np.empty((0, EMBEDDING_DIM), dtype=np.float32)
+            return np.empty((0, SWIN_OUTPUT_DIM), dtype=np.float32)
         batch = torch.stack([self.encoder_transform(image) for image in images])
-        return self.backend.encode(batch).numpy().astype(np.float32)
+        return self.backend.swin_outputs(batch).numpy().astype(np.float32)
 
     # A search runs in these two steps, so the boxes can be shown before the matches.
 
@@ -151,12 +162,12 @@ class VisualSearchModels:
         image = self.decode_image(data)
         return image, self.detect(image)
 
-    def embed_items(self, image: Image.Image, detections: list[Detection]) -> np.ndarray:
-        return self.embed([image.crop(d.box) for d in detections])
+    def item_outputs(self, image: Image.Image, detections: list[Detection]) -> np.ndarray:
+        return self.swin_outputs([image.crop(d.box) for d in detections])
 
-    def embed_product_photo(self, data: bytes) -> tuple[np.ndarray, int, int]:
-        """Whole-image embedding for a clean product shot: (vector, width, height).
+    def photo_output(self, data: bytes) -> tuple[np.ndarray, int, int]:
+        """For a whole, clean product shot: (Swin output, width, height).
 
-        Same transform as for query crops, so the vectors are comparable."""
+        Same transform as for query crops, so their embeddings are comparable."""
         image = self.decode_image(data)
-        return self.embed([image])[0], image.width, image.height
+        return self.swin_outputs([image])[0], image.width, image.height

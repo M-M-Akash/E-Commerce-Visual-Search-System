@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.catalog import service as catalog_service
 from src.catalog.constants import Category
+from src.encoders import service as encoder_service
 from src.ml.runner import InferenceRunner
 from src.ml.service import Detection, VisualSearchModels
 from src.search.config import search_settings
@@ -30,15 +31,23 @@ def _to_box(detection: Detection) -> DetectedBox:
 
 
 async def _find_matches(
-    embedding: np.ndarray,
+    swin_output: np.ndarray,
     category: Category,
     top_k: int,
     *,
+    models: VisualSearchModels,
     session: AsyncSession,
     storage: ObjectStorage,
 ) -> list[Match]:
     """Matching products, best first."""
-    found = await catalog_service.find_similar(session, category, embedding, top_k)
+    # Read for every search, so a switch to another version takes effect at once. Its layer,
+    # vectors and minimum score always go together.
+    version = await encoder_service.get_live(session)
+    layer = await encoder_service.load_layer(session, version, models.last_layer)
+    found = await catalog_service.find_similar(
+        session, category, layer.embed(swin_output), top_k, version
+    )
+    min_score = search_settings.MIN_SCORE if version.min_score is None else version.min_score
     return [
         Match(
             product_id=row.product_id,
@@ -50,7 +59,7 @@ async def _find_matches(
             height=row.height,
         )
         for row, score in found
-        if score > search_settings.MIN_SCORE
+        if score > min_score
     ]
 
 
@@ -79,9 +88,9 @@ async def stream_matches(
         )
     )
     for index, detection in enumerate(detections):
-        embeddings = await runner.run(models.embed_items, image, [detection])
+        [output] = await runner.run(models.item_outputs, image, [detection])
         matches = await _find_matches(
-            embeddings[0], detection.category, top_k, session=session, storage=storage
+            output, detection.category, top_k, models=models, session=session, storage=storage
         )
         # Give the connection back to the pool while the next item waits for the CPU.
         await session.rollback()
