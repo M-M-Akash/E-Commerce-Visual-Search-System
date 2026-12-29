@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from itertools import combinations
 
 import numpy as np
@@ -123,7 +124,7 @@ def test_empty_store() -> None:
 
 def test_charts_only_the_main_numbers() -> None:
     store, hats = service.Summary(5, 0.9, 0.95, 0.8, 0.5), service.Summary(2, 0.7, 0.7, 0.5, 0.8)
-    assert tracking.chart_values({"all": store, "hat": hats}) == {
+    assert service.chart_values({"all": store, "hat": hats}) == {
         "ndcg/all": 0.9,
         "ndcg_fixed_catalogue/all": 0.95,
         "pairs/all": 5,
@@ -132,8 +133,8 @@ def test_charts_only_the_main_numbers() -> None:
 
 
 def test_mlflow_not_running() -> None:
-    summary = service.Summary(1, 1.0, 1.0, 1.0, 0.5)
-    assert tracking.record("http://127.0.0.1:9", {"all": summary}) is False
+    point = (datetime.now(UTC), {"ndcg/all": 1.0})
+    assert tracking.record("http://127.0.0.1:9", [point]) == 0
 
 
 @pytest.fixture

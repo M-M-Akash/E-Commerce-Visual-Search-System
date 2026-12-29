@@ -263,6 +263,30 @@ plus downloading the photos.
 - **Minimum score:** a version uses `SEARCH_MIN_SCORE` unless you give it its own, for example
   `approve --min-score 0.25`. `approve` warns you if right products would score below it.
 
+## Nightly check and alerts
+
+Every night after 01:00 UTC the worker measures the live encoder and saves the score in Postgres. If
+the worker was off, it does so within minutes of starting. It never trains and changes nothing in
+search. It alerts when:
+
+- **Quality dropped:** the score is 0.03 or more below the first reliable score of this version.
+- **There are enough new pairs:** 20% more than the live version was trained on.
+
+The same alert comes again only after another 0.03 or another 20%. Below 100 pairs there are no
+alerts, because chance moves the score too much. The score is the `of 100` one, without the pairs the
+version was trained on: it looks better on those than it is.
+
+Alerts appear in the worker's log, and in Slack if you want:
+
+1. In Slack, create an app with an [incoming webhook](https://api.slack.com/messaging/webhooks) and
+   put its address in `.env` as `ALERTS_SLACK_WEBHOOK_URL`. Keep it secret.
+2. `uv run python -m src.alerts.send_test` sends a test message.
+3. Restart the worker (in Docker: `docker compose --profile app up -d --force-recreate worker`).
+
+If Slack doesn't answer, the alert is sent again later. `src.training.evaluate` copies the nightly
+scores into the MLflow charts. The other `ALERTS_*` settings are listed in `src/alerts/config.py`.
+Nothing can alert you if the worker itself is not running.
+
 ## Web pages (React)
 
 The search page shows the detected boxes first, then fills in matches item by item, using
@@ -284,10 +308,11 @@ npm run build          # static files in frontend/dist, for nginx to serve
 | `src/ml/` | Model loading (once, in lifespan) and blocking inference; `InferenceRunner` = bounded thread pool |
 | `src/search/` | `POST /search/stream`, upload validation, response shaping |
 | `src/storage/` | S3 client: presigned upload/GET, head, download, delete (AWS S3 or any S3-compatible) |
-| `src/indexing/` | Arq queue, `index_positive` job, `sweep` cron, worker settings |
+| `src/indexing/` | Arq queue, jobs (`index_positive`, `prepare_version`, `check_quality`), `sweep` cron, worker settings |
 | `src/vendors/` | `vendor` table, sign-up, login (JWT), `CurrentVendor` dependency, `remove` command |
 | `src/catalog/` | `product`, `positive_image`, `anchor_image` tables (with the vectors), similarity query, `/products` endpoints |
 | `src/encoders/` | `encoder_version` table, `deploy` command: put a fine-tuned model live, go back |
+| `src/alerts/` | Nightly quality check: `quality_measurement` and `alert` tables, the rules, Slack |
 | `src/training/` | `evaluate` command (nDCG on the store's pairs) and `train` command (fine-tunes the last layer); both record in MLflow |
 | `frontend/` | Search page (`index.html`), products page (`products.html`), nginx config |
 | `src/database.py` | Async engine/session, naming conventions |

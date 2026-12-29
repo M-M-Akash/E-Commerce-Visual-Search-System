@@ -6,6 +6,7 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+from src.alerts import models as alert_models  # noqa: F401
 from src.catalog import models as catalog_models  # noqa: F401  (registers tables)
 from src.config import settings
 from src.database import metadata
@@ -19,7 +20,8 @@ config = context.config
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # The tests migrate in their own process, which must keep its loggers.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = metadata
 

@@ -145,6 +145,7 @@ def test_worker_jobs_and_no_detector(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [f.name for f in worker.WorkerSettings.functions] == [
         "index_positive",
         "prepare_version",
+        "check_quality",
     ]
 
     class Loaded(Exception):

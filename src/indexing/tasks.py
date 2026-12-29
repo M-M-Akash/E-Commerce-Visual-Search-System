@@ -14,6 +14,8 @@ from arq import Retry
 from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import func
 
+from src.alerts import service as alerts_service
+from src.alerts.config import alerts_settings
 from src.catalog import service as catalog_service
 from src.catalog.constants import PhotoKind, PhotoStatus
 from src.catalog.models import PositiveImage
@@ -24,8 +26,14 @@ from src.indexing import service as indexing_service
 from src.indexing.config import indexing_settings
 from src.ml.exceptions import InvalidImage
 from src.storage.service import ObjectNotFound, ObjectTooLarge
+from src.training import measure
+from src.training import service as training_service
+from src.training.config import training_settings
 
 logger = logging.getLogger(__name__)
+
+# Below the job's timeout, so a slow check still saves what it measured.
+QUALITY_CHECK_SECONDS = 480
 
 
 class HashMismatch(Exception):
@@ -156,6 +164,51 @@ async def prepare_version(ctx: dict[str, Any], version_id: int, after_id: int) -
     return "some products are still missing"
 
 
+async def check_quality(ctx: dict[str, Any]) -> str:
+    """The nightly check. If it fails, the next `sweep` starts it again."""
+    check_date = alerts_service.current_check_date(alerts_settings)
+    async with SessionFactory() as session:
+        if await alerts_service.is_checked(session, check_date):
+            return "already checked"
+        version = await encoder_service.get_live(session)
+        layer = await encoder_service.load_layer(session, version, ctx["models"].last_layer)
+        catalogue = await training_service.load_catalogue(session, version)
+
+    trained_on = set(version.trained_on)
+    anchors = await measure.embed_anchors(
+        measure.choose(catalogue, trained_on, alerts_settings.MAX_MEASURED_PAIRS),
+        ctx["models"],
+        layer,
+        ctx["storage"],
+        ctx["runner"].run,
+        max_seconds=QUALITY_CHECK_SECONDS,
+    )
+    results = training_service.rank_pairs(catalogue, anchors)
+    quality = measure.assess(catalogue, results, trained_on, training_settings)
+
+    async with SessionFactory() as session:
+        alerts = await alerts_service.save_check(
+            session, check_date, version, quality, alerts_settings
+        )
+        await session.commit()
+        if alerts is None:
+            return "already checked"
+        for alert in alerts:
+            logger.warning("Alert: %s", alert.message)
+        await alerts_service.send_waiting(session, alerts_settings)
+    score = "no score yet" if quality.score is None else f"score {quality.score:.3f}"
+    return f"{score} on {quality.scored_pairs} pairs, {len(alerts)} alerts"
+
+
+async def _start_quality_check(ctx: dict[str, Any]) -> None:
+    check_date = alerts_service.current_check_date(alerts_settings)
+    async with SessionFactory() as session:
+        checked = await alerts_service.is_checked(session, check_date)
+        await alerts_service.send_waiting(session, alerts_settings)
+    if not checked:
+        await indexing_service.enqueue_quality_check(ctx["redis"])
+
+
 async def _restart_stopped_prepare(ctx: dict[str, Any]) -> bool:
     async with SessionFactory() as session:
         version = await encoder_service.get_by_state(session, VersionState.PREPARING)
@@ -166,7 +219,8 @@ async def _restart_stopped_prepare(ctx: dict[str, Any]) -> bool:
 
 
 async def sweep(ctx: dict[str, Any]) -> dict[str, int]:
-    """Periodic repair: queue positives whose job was lost, drop uploads never completed."""
+    """Periodic repair: queue positives whose job was lost, drop uploads never completed.
+    Also starts the nightly check, late if the worker was off, and sends waiting alerts."""
     requeued = gave_up = abandoned = 0
     stuck_after = timedelta(minutes=indexing_settings.STUCK_AFTER_MINUTES)
     abandoned_after = timedelta(hours=indexing_settings.ABANDONED_AFTER_HOURS)
@@ -194,6 +248,7 @@ async def sweep(ctx: dict[str, Any]) -> dict[str, int]:
     result = {"requeued": requeued, "gave_up": gave_up, "abandoned": abandoned}
     if await _restart_stopped_prepare(ctx):
         logger.info("Sweep: continuing with the new encoder version")
+    await _start_quality_check(ctx)
     if any(result.values()):
         logger.info("Sweep: %s", result)
     return result

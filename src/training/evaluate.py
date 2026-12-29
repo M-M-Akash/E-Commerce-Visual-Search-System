@@ -8,44 +8,23 @@ at which position the product comes back.
 """
 
 import asyncio
+from collections.abc import Mapping
+from datetime import UTC, datetime
 
-import numpy as np
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.alerts import service as alerts_service
 from src.database import SessionFactory, engine
 from src.encoders import service as encoder_service
-from src.indexing.config import indexing_settings
 from src.ml.config import ml_settings
-from src.ml.encoder import LastLayer
-from src.ml.exceptions import InvalidImage
 from src.ml.service import VisualSearchModels
 from src.storage.config import storage_settings
-from src.storage.service import ObjectNotFound, ObjectStorage, ObjectTooLarge
+from src.storage.service import ObjectStorage
 from src.training import service, tracking
 from src.training.config import training_settings
+from src.training.measure import embed_anchors
 
 WORST_SHOWN = 10
-
-
-async def embed_anchors(
-    items: list[service.CatalogueItem], fine_tuned: LastLayer | None
-) -> dict[int, np.ndarray]:
-    """By product id. Uses the published last layer if there is no `fine_tuned` one. Leaves out
-    anchors that can't be read, and says so."""
-    if not items:
-        return {}
-    models = await asyncio.to_thread(VisualSearchModels, ml_settings, load_detector=False)
-    layer = fine_tuned or models.last_layer
-    embeddings = {}
-    async with ObjectStorage.connect(storage_settings) as storage:
-        for item in items:
-            try:
-                data = await storage.download(item.anchor_key, indexing_settings.MAX_IMAGE_BYTES)
-                output, _, _ = await asyncio.to_thread(models.photo_output, data)
-            except (InvalidImage, ObjectNotFound, ObjectTooLarge) as exc:
-                print(f"Skipped product {item.product_id}: {type(exc).__name__} for its anchor")
-                continue
-            embeddings[item.product_id] = layer.embed(output)
-    return embeddings
 
 
 def report(
@@ -91,31 +70,51 @@ def report(
     return "\n".join(lines)
 
 
+async def add_to_charts(session: AsyncSession, url: str, charts: Mapping[str, float]) -> None:
+    """This measurement, after those of the nightly checks that aren't there yet."""
+    nights = await alerts_service.not_in_mlflow(session)
+    points = [(night.created_at, night.charts) for night in nights]
+    if charts:
+        points.append((datetime.now(UTC), charts))
+    if not points:
+        return
+    added = await asyncio.to_thread(tracking.record, url, points)
+    await alerts_service.mark_in_mlflow(session, nights[:added])
+    await session.commit()
+    if added == len(points):
+        print(f"\nAdded to the charts at {url}")
+        if nights:
+            print(f"Nightly checks also added: {len(nights)}")
+    else:
+        print(
+            f"\nNot recorded: MLflow at {url} did not answer. Start it with: "
+            "docker compose --profile training up -d mlflow"
+        )
+
+
 async def main() -> None:
     try:
         async with SessionFactory() as session:
             version = await encoder_service.get_live(session)
             fine_tuned = await encoder_service.load_fine_tuned(session, version)
             catalogue = await service.load_catalogue(session, version)
+        anchors = {}
+        if items := service.measurable(catalogue):
+            models = await asyncio.to_thread(VisualSearchModels, ml_settings, load_detector=False)
+            layer = fine_tuned or models.last_layer
+            async with ObjectStorage.connect(storage_settings) as storage:
+                anchors = await embed_anchors(items, models, layer, storage, asyncio.to_thread)
+        results = service.rank_pairs(catalogue, anchors)
+        summaries = service.summarise_by_category(
+            results, training_settings.NDCG_K, training_settings.FIXED_CATALOGUE_SIZE
+        )
+        print(f"Encoder version {version.id}, which is live.")
+        print(report(catalogue, results, summaries))
+        async with SessionFactory() as session:
+            charts = service.chart_values(summaries) if summaries else {}
+            await add_to_charts(session, training_settings.MLFLOW_URL, charts)
     finally:
         await engine.dispose()
-    anchors = await embed_anchors(service.measurable(catalogue), fine_tuned)
-    results = service.rank_pairs(catalogue, anchors)
-    summaries = service.summarise_by_category(
-        results, training_settings.NDCG_K, training_settings.FIXED_CATALOGUE_SIZE
-    )
-    print(f"Encoder version {version.id}, which is live.")
-    print(report(catalogue, results, summaries))
-    if not summaries:
-        return
-    url = training_settings.MLFLOW_URL
-    if await asyncio.to_thread(tracking.record, url, summaries):
-        print(f"\nAdded to the charts at {url}")
-    else:
-        print(
-            f"\nNot recorded: MLflow at {url} did not answer. Start it with: "
-            "docker compose --profile training up -d mlflow"
-        )
 
 
 if __name__ == "__main__":

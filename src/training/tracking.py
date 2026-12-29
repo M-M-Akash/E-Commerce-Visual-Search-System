@@ -8,6 +8,7 @@ import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 # Read by MLflow when it is imported. Don't send usage statistics, and give up quickly if the
@@ -25,7 +26,6 @@ from src.encoders.exceptions import DeployError  # noqa: E402
 from src.ml.config import ml_settings  # noqa: E402
 from src.ml.encoder import LastLayer  # noqa: E402
 from src.training.exceptions import MlflowUnavailable  # noqa: E402
-from src.training.service import Summary  # noqa: E402
 
 logging.getLogger("mlflow.system_metrics").setLevel(logging.WARNING)
 
@@ -51,33 +51,22 @@ def _find_or_create_run(client: MlflowClient) -> str:
     return run.info.run_id
 
 
-def chart_values(summaries: Mapping[str, Summary]) -> dict[str, float]:
-    """The few numbers worth a chart, by chart name. The command prints the rest."""
-    store = summaries["all"]
-    return {
-        "ndcg_fixed_catalogue/all": store.ndcg_fixed_catalogue,
-        "pairs/all": store.pairs,
-        # Per category too: one getting worse can hide in the average.
-        **{f"ndcg/{name}": summary.ndcg for name, summary in summaries.items()},
-    }
-
-
-def record(url: str, summaries: Mapping[str, Summary]) -> bool:
-    """Add one point to every chart. False if MLflow can't be reached."""
+def record(url: str, points: Sequence[tuple[datetime, Mapping[str, float]]]) -> int:
+    """Adds measurements to the charts: when each was made, and its values by chart name.
+    Returns how many were added, from the first on. Fewer than all if MLflow stops answering."""
     client = MlflowClient(tracking_uri=url)
+    added = 0
     try:
         run_id = _find_or_create_run(client)
         step = len(client.get_metric_history(run_id, "ndcg/all")) + 1
-        now = int(time.time() * 1000)
-        client.log_batch(
-            run_id,
-            metrics=[
-                Metric(name, value, now, step) for name, value in chart_values(summaries).items()
-            ],
-        )
+        for measured_at, values in points:
+            time_ms = int(measured_at.timestamp() * 1000)
+            metrics = [Metric(name, value, time_ms, step + added) for name, value in values.items()]
+            client.log_batch(run_id, metrics=metrics)
+            added += 1
     except MlflowException:
-        return False
-    return True
+        pass
+    return added
 
 
 def check_running(url: str) -> None:

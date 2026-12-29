@@ -137,3 +137,14 @@ def summarise_by_category(
         if group := [r for r in results if r.item.category == category]:
             groups[category.value] = group
     return {name: summarise(group, k, fixed_size) for name, group in groups.items()}
+
+
+def chart_values(summaries: Mapping[str, Summary]) -> dict[str, float]:
+    """The few numbers worth a chart, by chart name. The command prints the rest."""
+    store = summaries["all"]
+    return {
+        "ndcg_fixed_catalogue/all": store.ndcg_fixed_catalogue,
+        "pairs/all": store.pairs,
+        # Per category too: one getting worse can hide in the average.
+        **{f"ndcg/{name}": summary.ndcg for name, summary in summaries.items()},
+    }

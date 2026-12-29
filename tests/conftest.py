@@ -19,6 +19,7 @@ os.environ |= {
     "INDEXING_REDIS_URL": "redis://localhost:6379/1",
     "INDEXING_QUEUE_NAME": "arq:indexing:test",
     "INDEXING_RETRY_DELAY_SECONDS": "0",
+    "ALERTS_SLACK_WEBHOOK_URL": "",  # never post to the real channel
     "AUTH_JWT_SECRET": "only-for-tests-only-for-tests-only-for-tests",
 }
 import asyncpg  # noqa: E402
@@ -31,12 +32,16 @@ from httpx import ASGITransport, AsyncClient  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
 
+from src.alerts import service as alerts_service  # noqa: E402
+from src.alerts.config import alerts_settings  # noqa: E402
 from src.catalog.models import AnchorImage, PositiveImage  # noqa: E402
 from src.database import SessionFactory  # noqa: E402
+from src.encoders.service import get_live  # noqa: E402
 from src.indexing.config import indexing_settings  # noqa: E402
 from src.indexing.service import redis_settings  # noqa: E402
 from src.indexing.worker import WorkerSettings  # noqa: E402
 from src.main import app  # noqa: E402
+from src.training.measure import Quality  # noqa: E402
 from tests.helpers import add_photo, create_product, sign_up  # noqa: E402
 
 FIXTURES = Path("tests/fixtures")
@@ -96,6 +101,15 @@ async def client(database: None) -> AsyncIterator[AsyncClient]:
     async with app.router.lifespan_context(app):
         # Start every run with an empty queue (test-only).
         await app.state.queue.flushdb()
+        async with SessionFactory() as session:  # tonight's check is done; test_alerts redoes it
+            await alerts_service.save_check(
+                session,
+                alerts_service.current_check_date(alerts_settings),
+                await get_live(session),
+                Quality(0, 0, None, [], {}),
+                alerts_settings,
+            )
+            await session.commit()
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as ac:
             await sign_up(ac, "First Shop")
