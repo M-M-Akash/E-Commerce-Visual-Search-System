@@ -118,7 +118,7 @@ async def test_search_only_returns_indexed_photos(
         after = await search(client, query_image, top_k=3)
         returned = {m["image_id"] for i in after["items"] for m in i["matches"]}
         assert hidden not in returned
-        # Overfetch keeps the list full even though a hit was filtered out.
+        # The next best takes its place.
         assert len(after["items"][0]["matches"]) == 3
     finally:
         await set_status(PhotoStatus.INDEXED)

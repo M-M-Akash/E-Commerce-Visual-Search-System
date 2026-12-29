@@ -12,7 +12,6 @@ from sqlalchemy import select
 from src.catalog.models import AnchorImage, PositiveImage, Product
 from src.database import SessionFactory
 from src.main import app
-from src.vector_store.config import qdrant_settings
 from src.vendors import security, service
 from src.vendors.config import auth_settings
 from src.vendors.models import Vendor
@@ -191,8 +190,12 @@ async def test_two_vendors_can_add_the_same_photo(
 
 
 async def test_remove_vendor_takes_everything_of_theirs_only(
-    client: AsyncClient, http: AsyncClient, run_worker, positives: dict[str, dict]
+    client: AsyncClient, http: AsyncClient, run_worker, query_image: bytes
 ) -> None:
+    async def found() -> set[int]:
+        body = await search(client, query_image, top_k=50)
+        return {m["product_id"] for i in body["items"] for m in i["matches"]}
+
     transport = client._transport
     async with AsyncClient(transport=transport, base_url="http://test") as spammer:
         vendor = await sign_up(spammer, "Spam")
@@ -204,10 +207,11 @@ async def test_remove_vendor_takes_everything_of_theirs_only(
         await create_product(spammer, "bag")  # without photos
         await run_worker()
         others = (await client.get("/products")).json()["total"]
+        assert product["id"] in await found()
 
         async with SessionFactory() as session:
             row = await session.get(Vendor, vendor["id"])
-            count = await remove_vendor(session, app.state.storage, app.state.qdrant, row)
+            count = await remove_vendor(session, app.state.storage, row)
         assert count == 2
         assert (await spammer.get("/products")).status_code == 401  # the token is dead too
 
@@ -217,7 +221,5 @@ async def test_remove_vendor_takes_everything_of_theirs_only(
             assert rows.all() == []
     for photo in photos:
         assert await app.state.storage.head(photo["storage_key"]) is None
-    ids = [photos[0]["id"], positives["bag_1.jpg"]["id"]]
-    left = await app.state.qdrant.retrieve(qdrant_settings.COLLECTION, ids=ids)
-    assert [point.id for point in left] == ids[1:]
+    assert product["id"] not in await found()
     assert (await client.get("/products")).json()["total"] == others

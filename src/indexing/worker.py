@@ -2,7 +2,7 @@
 
     uv run arq src.indexing.worker.WorkerSettings
 
-It embeds positives and writes them to Qdrant. Anchors need no processing. Scale by running
+It embeds positives and stores the vectors in Postgres. Anchors need no processing. Scale by running
 more worker processes.
 """
 
@@ -23,8 +23,6 @@ from src.ml.runner import InferenceRunner
 from src.ml.service import VisualSearchModels
 from src.storage.config import storage_settings
 from src.storage.service import ObjectStorage
-from src.vector_store.client import create_client, ensure_collection
-from src.vector_store.config import qdrant_settings
 
 # The arq CLI configures the "arq" logger itself; only add a handler for our own code,
 # not the root logger (that would print every arq line twice).
@@ -41,9 +39,6 @@ async def startup(ctx: dict[str, Any]) -> None:
     ctx["models"] = await asyncio.to_thread(VisualSearchModels, ml_settings, load_detector=False)
     ctx["runner"] = InferenceRunner(max_workers=1)
     stack.callback(ctx["runner"].shutdown)
-    ctx["qdrant"] = create_client(qdrant_settings)
-    stack.push_async_callback(ctx["qdrant"].close)
-    await ensure_collection(ctx["qdrant"], qdrant_settings.COLLECTION)
     ctx["storage"] = await stack.enter_async_context(ObjectStorage.connect(storage_settings))
     stack.push_async_callback(engine.dispose)
 

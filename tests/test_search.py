@@ -1,4 +1,4 @@
-"""End-to-end tests against the real models and the Qdrant server.
+"""End-to-end tests against the real models and Postgres.
 
 Requires: docker compose up -d
 """

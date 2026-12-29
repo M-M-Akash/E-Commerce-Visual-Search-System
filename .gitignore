@@ -4,8 +4,6 @@ __pycache__/
 .env
 .ruff_cache/
 .pytest_cache/
-qdrant_data/
-qdrant_storage/
 /models/
 *.stale.npy
 CLAUDE.md

@@ -1,12 +1,15 @@
 from datetime import datetime
 from enum import StrEnum
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     DateTime,
     Enum,
     ForeignKey,
     Identity,
+    Index,
     Integer,
     String,
     Text,
@@ -16,6 +19,7 @@ from sqlalchemy.orm import Mapped, declared_attr, mapped_column
 
 from src.catalog.constants import Category, PhotoStatus
 from src.database import Base, TimestampMixin
+from src.ml.constants import EMBEDDING_DIM
 from src.vendors.models import Vendor
 
 
@@ -74,8 +78,7 @@ class PhotoMixin(TimestampMixin):
 
 
 class PositiveImage(PhotoMixin, Base):
-    """Clean product shot. Qdrant holds one point per INDEXED row, with point id == id,
-    and can be rebuilt from this table."""
+    """Clean product shot. Search compares the query with `embedding` of the INDEXED rows."""
 
     __tablename__ = "positive_image"
 
@@ -89,13 +92,29 @@ class PositiveImage(PhotoMixin, Base):
     height: Mapped[int | None] = mapped_column(Integer)
     attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     error: Mapped[str | None] = mapped_column(Text)  # why it failed, shown to the uploader
+    # Set by the worker. Large, and only search needs it, so never loaded with the row.
+    embedding: Mapped[list[float] | None] = mapped_column(
+        Vector(EMBEDDING_DIM), deferred=True, deferred_raiseload=True
+    )
     # Which encoder produced the vector, so a model upgrade can find stale rows.
     embedding_model: Mapped[str | None] = mapped_column(String(255))
     indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+# For nearest-neighbour search by cosine distance.
+Index(
+    "positive_image_embedding_idx",
+    PositiveImage.embedding,
+    postgresql_using="hnsw",
+    postgresql_ops={"embedding": "vector_cosine_ops"},
+)
+PositiveImage.__table__.append_constraint(
+    CheckConstraint("status <> 'indexed' OR embedding IS NOT NULL", name="indexed_has_embedding")
+)
+
+
 class AnchorImage(PhotoMixin, Base):
     """The product as worn, already cropped to the item. Stored whole for training, never
-    processed and never in Qdrant. Usable once `size_bytes` is set."""
+    processed or embedded. Usable once `size_bytes` is set."""
 
     __tablename__ = "anchor_image"

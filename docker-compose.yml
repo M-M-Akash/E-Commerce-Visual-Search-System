@@ -8,7 +8,6 @@ x-backend: &backend
   # Inside the compose network the databases are reached by service name, not localhost.
   environment:
     DATABASE_URL: postgresql+asyncpg://app:app@postgres:5432/visual_search
-    QDRANT_URL: http://qdrant:6333
     INDEXING_REDIS_URL: redis://redis:6379/0
     ML_ONNX_DIR: /data/models
   volumes:
@@ -40,7 +39,6 @@ services:
     depends_on: &ready
       models: {condition: service_completed_successfully}
       migrate: {condition: service_completed_successfully}
-      qdrant: {condition: service_healthy}
       redis: {condition: service_healthy}
     healthcheck:
       test:
@@ -76,26 +74,8 @@ services:
     mem_limit: 128m
     restart: unless-stopped
 
-  qdrant:
-    image: qdrant/qdrant:v1.20.1  # keep major.minor in step with qdrant-client
-    ports:
-      - "127.0.0.1:6333:6333"   # REST
-      - "127.0.0.1:6334:6334"   # gRPC
-    volumes:
-      - qdrant_storage:/qdrant/storage
-    environment:
-      QDRANT__TELEMETRY_DISABLED: "true"
-      # Set this (and QDRANT_API_KEY for the app) anywhere outside your laptop.
-      # QDRANT__SERVICE__API_KEY: change-me
-    healthcheck:
-      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    restart: unless-stopped
-
   postgres:
-    image: postgres:17
+    image: pgvector/pgvector:0.8.7-pg17-trixie  # Postgres 17 with the vector extension
     ports:
       - "127.0.0.1:5434:5432"   # 5434 on the host: 5432/5433 are taken by local Postgres instances
     environment:
@@ -126,7 +106,6 @@ services:
     restart: unless-stopped
 
 volumes:
-  qdrant_storage:
   postgres_data:
   redis_data:
   models_data:

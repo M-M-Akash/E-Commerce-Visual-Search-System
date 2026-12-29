@@ -18,8 +18,6 @@ from src.ml.service import VisualSearchModels
 from src.search.router import router as search_router
 from src.storage.config import storage_settings
 from src.storage.service import ObjectStorage
-from src.vector_store.client import create_client, ensure_collection
-from src.vector_store.config import qdrant_settings
 from src.vendors.router import router as vendors_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -40,10 +38,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.inference_runner = InferenceRunner(max_workers=ml_settings.INFERENCE_WORKERS)
         stack.callback(app.state.inference_runner.shutdown)
         stack.push_async_callback(engine.dispose)
-
-        app.state.qdrant = create_client(qdrant_settings)
-        stack.push_async_callback(app.state.qdrant.close)
-        await ensure_collection(app.state.qdrant, qdrant_settings.COLLECTION)
 
         app.state.storage = await stack.enter_async_context(ObjectStorage.connect(storage_settings))
 

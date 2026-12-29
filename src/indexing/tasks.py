@@ -1,7 +1,7 @@
 """Arq jobs. They run in the worker process (`arq src.indexing.worker.WorkerSettings`),
 never in the API process.
 
-ctx keys (set by the worker's on_startup): models, runner, qdrant, storage, redis.
+ctx keys (set by the worker's on_startup): models, runner, storage, redis.
 """
 
 import hashlib
@@ -11,7 +11,6 @@ from typing import Any
 
 from arq import Retry
 from botocore.exceptions import BotoCoreError, ClientError
-from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 from sqlalchemy import func
 
 from src.catalog import service as catalog_service
@@ -23,8 +22,6 @@ from src.indexing.config import indexing_settings
 from src.ml.config import ml_settings
 from src.ml.exceptions import InvalidImage
 from src.storage.service import ObjectNotFound, ObjectTooLarge
-from src.vector_store import service as vector_store_service
-from src.vector_store.config import qdrant_settings
 
 logger = logging.getLogger(__name__)
 
@@ -33,12 +30,10 @@ class HashMismatch(Exception):
     pass
 
 
-# Worth retrying: storage/Qdrant hiccups, network errors, timeouts.
+# Worth retrying: storage hiccups, network errors, timeouts.
 TRANSIENT_ERRORS = (
     BotoCoreError,
     ClientError,
-    ResponseHandlingException,
-    UnexpectedResponse,
     OSError,
     TimeoutError,
 )
@@ -58,25 +53,16 @@ async def _record_failure(photo_id: int, error: str, *, will_retry: bool) -> Non
 
 
 async def _embed(ctx: dict[str, Any], photo: PositiveImage) -> dict[str, Any]:
-    """Download, check, embed and write the Qdrant point. Returns the columns to store.
-
-    The point is written before the row turns INDEXED, and search only shows INDEXED rows,
-    so a half-finished job is never visible."""
+    """Download, check and embed. Returns the columns to store. They include both the
+    embedding and INDEXED, so search never sees one without the other."""
     data = await ctx["storage"].download(photo.storage_key, indexing_settings.MAX_IMAGE_BYTES)
     # The client sent the hash, so duplicates could be hidden behind a wrong one.
     if hashlib.sha256(data).hexdigest() != photo.sha256:
         raise HashMismatch()
     vector, width, height = await ctx["runner"].run(ctx["models"].embed_product_photo, data)
-    await vector_store_service.upsert_image(
-        ctx["qdrant"],
-        qdrant_settings.COLLECTION,
-        image_id=photo.id,
-        vector=vector,
-        category=photo.category,
-        storage_key=photo.storage_key,
-    )
     return {
         "status": PhotoStatus.INDEXED,
+        "embedding": vector,
         "width": width,
         "height": height,
         "error": None,
@@ -114,8 +100,7 @@ async def index_positive(ctx: dict[str, Any], photo_id: int) -> str:
     async with SessionFactory() as session:
         updated = await catalog_service.update_processing(session, photo_id, **values)
         await session.commit()
-    if not updated:  # deleted meanwhile: don't leave an orphan point behind
-        await vector_store_service.delete_image(ctx["qdrant"], qdrant_settings.COLLECTION, photo_id)
+    if not updated:
         return "deleted while processing"
     return str(PhotoStatus.INDEXED)
 

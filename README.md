@@ -9,7 +9,7 @@ Photo in → detect fashion items → embed each crop → the most similar produ
 ![Indexing pipeline, prediction pipeline and the planned training pipeline](media/architecture.svg)
 
 - **Indexing.** Vendors log in and add their products. A product has a name, a category and exactly two photos, which go straight to S3.
-  The **positive** (a clean product photo) is embedded into Qdrant and shown in search. The
+  The **positive** (a clean product photo) is embedded, its vector stored in Postgres (pgvector), and shown in search. The
   **anchor** (the same item being worn, already cropped to it) is only stored, for training.
 - **Prediction.** The query photo is searched item by item: detect, crop, embed, then nearest
   neighbours within the same category. There is no separate re-ranking model; results are only
@@ -82,7 +82,7 @@ takes a few minutes and about 1 GB of disk. Later starts reuse them.
 | `api` | FastAPI: detection, embedding and search |
 | `worker` | Arq: embeds positives (needs no detector) |
 | `models`, `migrate` | run once and exit: ONNX export, database migrations |
-| `qdrant`, `postgres`, `redis` | data |
+| `postgres`, `redis` | data (vectors are in Postgres, with the pgvector extension) |
 
 The search page limits each visitor to 10 searches a minute (bursts of 6) and 2 at a time, with 8
 in progress overall; extra requests get HTTP 429. Change the numbers in
@@ -105,7 +105,7 @@ The image runs the models on the CPU. A GPU image is not set up yet.
 ```shell
 uv sync                                        # Python 3.12, API + dev + notebook deps
 cp .env.example .env                           # then set AUTH_JWT_SECRET and STORAGE_*
-docker compose up -d                           # Qdrant :6333, Postgres :5434, Redis :6379
+docker compose up -d                           # Postgres :5434, Redis :6379
 uv run alembic upgrade head                    # create/upgrade the schema
 uv run python -m src.ml.export                 # once: ONNX models for CPU serving, into models/
 uv run uvicorn src.main:app --reload           # API, http://localhost:8000/docs
@@ -178,7 +178,7 @@ curl -N -F "image=@media/query_image1.png;type=image/png" "localhost:8000/search
 
 Tests need `docker compose up -d`, internet access and the S3 settings in `.env`. They upload to
 that bucket and delete what they upload; an interrupted run can leave a few files behind. Other
-state is isolated: database `visual_search_test`, Qdrant collection `products_test`, Redis DB 1.
+state is isolated: database `visual_search_test`, Redis DB 1.
 
 ```shell
 uv run pytest           # main suite (uses your bucket)
@@ -208,12 +208,11 @@ npm run build          # static files in frontend/dist, for nginx to serve
 | Path | Responsibility |
 |---|---|
 | `src/ml/` | Model loading (once, in lifespan) and blocking inference; `InferenceRunner` = bounded thread pool |
-| `src/vector_store/` | Async Qdrant client, collection + payload index setup, batched filtered search |
 | `src/search/` | `POST /search/stream`, upload validation, response shaping |
 | `src/storage/` | S3 client: presigned upload/GET, head, download, delete (AWS S3 or any S3-compatible) |
 | `src/indexing/` | Arq queue, `index_positive` job, `sweep` cron, worker settings |
 | `src/vendors/` | `vendor` table, sign-up, login (JWT), `CurrentVendor` dependency, `remove` command |
-| `src/catalog/` | `product`, `positive_image`, `anchor_image` tables (source of truth), `/products` endpoints |
+| `src/catalog/` | `product`, `positive_image`, `anchor_image` tables (with the vectors), similarity query, `/products` endpoints |
 | `frontend/` | Search page (`index.html`), products page (`products.html`), nginx config |
 | `src/database.py` | Async engine/session, naming conventions |
 | `migrations/` | Alembic (async template), files named `YYYY-MM-DD_slug.py` |
@@ -223,14 +222,14 @@ npm run build          # static files in frontend/dist, for nginx to serve
 - **Inference concurrency.** Models run on a dedicated pool of `ML_INFERENCE_WORKERS` threads,
   not Starlette's 40-thread default pool. Torch already uses every core for one forward pass,
   so more concurrent passes only add contention. Scale with more processes/replicas.
-- **Qdrant point = one positive.** Point id is the `positive_image` id; payload holds only
-  filter/display fields (`category`, `storage_key`). Never image bytes or full URLs.
-- **Postgres is the source of truth, Qdrant is a derived index.** Search asks Qdrant for
-  extra neighbours and keeps only ids whose row is `indexed`. Hiding a photo is a status change;
-  Qdrant can be rebuilt from the table.
+- **The vector is a column of `positive_image`**, saved in the same update that marks the row
+  `indexed`, and deleted with it. There is no second store to keep in step.
+- **Search is one query**: indexed rows of the category, ordered by cosine distance. The HNSW index
+  is filtered after its scan, so the query turns on `hnsw.iterative_scan`; without it a rare
+  category can come back empty.
 - **A positive is a state machine** (`pending → processing → indexed | failed`). Each transition
   is one conditional `UPDATE`, so the API, workers and sweeper can't race a row into a bad state.
-  Bad files fail at once; storage/Qdrant hiccups retry `INDEXING_MAX_TRIES` times with backoff.
+  Bad files fail at once; storage hiccups retry `INDEXING_MAX_TRIES` times with backoff.
   The `sweep` cron (every 5 min) re-queues jobs whose worker died and deletes uploads that were
   never completed. Job outcomes live in Postgres, not Redis.
 - **Object storage**: AWS S3. On AWS hosting, leave the keys unset and use an IAM role; set
@@ -240,7 +239,7 @@ npm run build          # static files in frontend/dist, for nginx to serve
   looked for per vendor: two shops may use the same photo, and neither is told about the other.
 - **File names are content hashes**, so the same photo always gets the same name. A file is deleted
   before its row's deletion is committed; a late delete could hit a copy that was just added again.
-- **Changing a category** moves both files to the new folder and updates the Qdrant payload. Nothing
+- **Changing a category** moves both files to the new folder in the database. Nothing
   is embedded again, because the vector doesn't depend on the category.
 - **Categories** are a `StrEnum` stored as VARCHAR + CHECK. The app refuses to start if the
   detector's labels and `Category` differ.

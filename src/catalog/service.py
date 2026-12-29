@@ -1,9 +1,9 @@
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from qdrant_client import AsyncQdrantClient
-from sqlalchemy import delete, func, or_, select, update
+import numpy as np
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,8 +11,6 @@ from src.catalog.constants import IMAGE_EXTENSIONS, Category, PhotoKind, PhotoSt
 from src.catalog.exceptions import DuplicatePhoto, PhotoExists, ProductBusy
 from src.catalog.models import AnchorImage, PositiveImage, Product
 from src.storage.service import ObjectStorage
-from src.vector_store import service as vector_store_service
-from src.vector_store.config import qdrant_settings
 
 Photo = PositiveImage | AnchorImage
 
@@ -89,7 +87,7 @@ async def change_category(
     photos = await get_photos(session, [product.id], lock=True)
     positive = photos[product.id].get(PhotoKind.POSITIVE)
     if positive and positive.status == PhotoStatus.PROCESSING:
-        raise ProductBusy()  # its job would write the old category to Qdrant
+        raise ProductBusy()  # its job is reading the file at its old place
     product.category = category
     for photo in photos[product.id].values():
         photo.category = category
@@ -97,17 +95,12 @@ async def change_category(
     return photos[product.id]
 
 
-async def remove_product(
-    session: AsyncSession, storage: ObjectStorage, qdrant: AsyncQdrantClient, product: Product
-) -> None:
-    """The vector, the rows and the files. The caller commits."""
+async def remove_product(session: AsyncSession, storage: ObjectStorage, product: Product) -> None:
+    """The rows (the embedding with them) and the files. The caller commits."""
     await lock_product(session, product)
     photos = (await get_photos(session, [product.id]))[product.id]
-    # Index first: a row without a point is harmless, and a worker that finishes later sees
-    # no row and removes its own point. Files last, but before the commit: the uncommitted
-    # row blocks adding the same photo again, and if storage fails the delete can be retried.
-    if positive := photos.get(PhotoKind.POSITIVE):
-        await vector_store_service.delete_image(qdrant, qdrant_settings.COLLECTION, positive.id)
+    # Files last, but before the commit: the uncommitted row blocks adding the same photo
+    # again, and if storage fails the delete can be retried.
     # The photo rows go with it (ON DELETE CASCADE).
     await session.execute(delete(Product).where(Product.id == product.id))
     for photo in photos.values():
@@ -182,19 +175,21 @@ async def create_pending_photo(
     return photo, replaced - {storage_key}
 
 
-async def get_indexed_by_ids(
-    session: AsyncSession, photo_ids: Iterable[int]
-) -> dict[int, PositiveImage]:
-    """Rows that search may show. One query for all hits of a request."""
-    ids = list(set(photo_ids))
-    if not ids:
-        return {}
-    rows = await session.scalars(
-        select(PositiveImage).where(
-            PositiveImage.id.in_(ids), PositiveImage.status == PhotoStatus.INDEXED
-        )
+async def find_similar(
+    session: AsyncSession, category: Category, embedding: np.ndarray, limit: int
+) -> list[tuple[PositiveImage, float]]:
+    """Indexed positives of the category with their cosine similarity, most similar first."""
+    # An HNSW scan finds neighbours first and filters afterwards. Without this it could stop
+    # before it has `limit` of a rare category. Lasts until the end of the transaction.
+    await session.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
+    distance = PositiveImage.embedding.cosine_distance(embedding)
+    rows = await session.execute(
+        select(PositiveImage, distance)
+        .where(PositiveImage.category == category, PositiveImage.status == PhotoStatus.INDEXED)
+        .order_by(distance)
+        .limit(limit)
     )
-    return {row.id: row for row in rows}
+    return [(photo, 1 - away) for photo, away in rows]
 
 
 async def delete_photo(session: AsyncSession, photo: Photo) -> None:

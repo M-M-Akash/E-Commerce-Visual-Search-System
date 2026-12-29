@@ -11,8 +11,6 @@ from src.search.constants import DEFAULT_TOP_K, MAX_TOP_K
 from src.search.dependencies import QueryImageDep
 from src.search.schemas import CategoriesResponse, SearchEvent
 from src.storage.dependencies import StorageDep
-from src.vector_store.config import qdrant_settings
-from src.vector_store.dependencies import QdrantDep
 
 router = APIRouter(prefix="/search", tags=["search"])
 
@@ -49,7 +47,6 @@ async def search_stream(
     image: QueryImageDep,
     models: ModelsDep,
     runner: InferenceRunnerDep,
-    qdrant: QdrantDep,
     session: DbSession,
     storage: StorageDep,
     top_k: Annotated[int, Query(ge=1, le=MAX_TOP_K)] = DEFAULT_TOP_K,
@@ -62,8 +59,6 @@ async def search_stream(
         top_k,
         models=models,
         runner=runner,
-        qdrant=qdrant,
-        collection=qdrant_settings.COLLECTION,
         session=session,
         storage=storage,
     )

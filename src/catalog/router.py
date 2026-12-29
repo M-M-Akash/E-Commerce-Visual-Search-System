@@ -36,9 +36,6 @@ from src.indexing import service as indexing_service
 from src.indexing.dependencies import QueueDep
 from src.storage.dependencies import StorageDep
 from src.storage.service import ObjectStorage
-from src.vector_store import service as vector_store_service
-from src.vector_store.config import qdrant_settings
-from src.vector_store.dependencies import QdrantDep
 from src.vendors.dependencies import CurrentVendor, get_current_vendor
 
 router = APIRouter(
@@ -135,7 +132,6 @@ async def update_product(
     product: ProductDep,
     session: DbSession,
     storage: StorageDep,
-    qdrant: QdrantDep,
 ) -> ProductResponse:
     await service.lock_product(session, product)
     if payload.name is not None:
@@ -151,15 +147,6 @@ async def update_product(
             await storage.copy(photo.storage_key, new_key)
             old_keys.append(photo.storage_key)
             photo.storage_key = new_key
-        positive = photos.get(PhotoKind.POSITIVE)
-        if positive and positive.status == PhotoStatus.INDEXED:  # otherwise its job will do it
-            await vector_store_service.set_category(
-                qdrant,
-                qdrant_settings.COLLECTION,
-                image_id=positive.id,
-                category=positive.category,
-                storage_key=positive.storage_key,
-            )
     await session.commit()
     for key in old_keys:
         await storage.delete(key)
@@ -172,13 +159,11 @@ async def update_product(
     "/{product_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete a product and its photos",
-    description="Removes the vector, the rows and the stored files.",
+    description="Removes the rows, the search embedding and the stored files.",
     responses=NOT_FOUND,
 )
-async def delete_product(
-    product: ProductDep, session: DbSession, storage: StorageDep, qdrant: QdrantDep
-) -> Response:
-    await service.remove_product(session, storage, qdrant, product)
+async def delete_product(product: ProductDep, session: DbSession, storage: StorageDep) -> Response:
+    await service.remove_product(session, storage, product)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -279,11 +264,9 @@ async def complete_upload(
     responses=NOT_FOUND,
 )
 async def delete_photo(
-    kind: PhotoKind, photo: PhotoDep, session: DbSession, storage: StorageDep, qdrant: QdrantDep
+    kind: PhotoKind, photo: PhotoDep, session: DbSession, storage: StorageDep
 ) -> Response:
     # The same order as in delete_product, for the same reasons.
-    if kind is PhotoKind.POSITIVE:
-        await vector_store_service.delete_image(qdrant, qdrant_settings.COLLECTION, photo.id)
     await service.delete_photo(session, photo)
     await storage.delete(photo.storage_key)
     await session.commit()

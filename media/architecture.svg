@@ -38,23 +38,17 @@
 <text x="590.0" y="309.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Indexing worker</text>
 <text x="590.0" y="326.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">embeds the positive</text>
 <text x="590.0" y="343.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">(anchor: stored only)</text>
-<rect x="730" y="280" width="180" height="80" rx="8" fill="#fbe9ee" stroke="#b8405e" stroke-width="1.5"/>
-<text x="820.0" y="309.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Qdrant index</text>
-<text x="820.0" y="326.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">positives only: 128-d</text>
-<text x="820.0" y="343.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">vector + category</text>
-<rect x="960" y="280" width="180" height="80" rx="8" fill="#e8f5ec" stroke="#3c8d5a" stroke-width="1.5"/>
-<text x="1050.0" y="309.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">PostgreSQL</text>
-<text x="1050.0" y="326.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">product, positive_image,</text>
-<text x="1050.0" y="343.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">anchor_image</text>
+<rect x="730" y="280" width="410" height="80" rx="8" fill="#e8f5ec" stroke="#3c8d5a" stroke-width="1.5"/>
+<text x="935.0" y="309.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">PostgreSQL + pgvector</text>
+<text x="935.0" y="326.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">product, positive_image, anchor_image</text>
+<text x="935.0" y="343.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">each positive holds its 128-d vector (HNSW index)</text>
 <path d="M220 320H270" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
 <text x="245" y="310" font-size="12" font-weight="400" fill="#1a1a1a" text-anchor="middle">upload</text>
 <path d="M450 320H500" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
 <text x="475" y="310" font-size="12" font-weight="400" fill="#1a1a1a" text-anchor="middle">job</text>
 <text x="475" y="338" font-size="11" font-weight="400" fill="#666" text-anchor="middle">(Redis)</text>
 <path d="M680 320H730" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
-<text x="705" y="310" font-size="12" font-weight="400" fill="#1a1a1a" text-anchor="middle">upsert</text>
-<path d="M630.0 280V256H1050.0V280" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
-<text x="930" y="250" font-size="12" font-weight="400" fill="#1a1a1a" text-anchor="middle">status</text>
+<text x="705" y="310" font-size="12" font-weight="400" fill="#1a1a1a" text-anchor="middle">save</text>
 <path d="M360.0 280V154" fill="none" stroke="#333" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a)"/>
 <text x="368.0" y="196" font-size="12" font-weight="400" fill="#666" text-anchor="start">read pairs</text>
 <rect x="20" y="446" width="1150" height="176" rx="12" fill="none" stroke="#555" stroke-width="1.5" stroke-dasharray="7 5"/>
@@ -73,11 +67,11 @@
 <text x="590.0" y="573.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">encode every crop</text>
 <rect x="730" y="510" width="180" height="80" rx="8" fill="#fbe9ee" stroke="#b8405e" stroke-width="1.5"/>
 <text x="820.0" y="539.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Nearest neighbours</text>
-<text x="820.0" y="556.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">top-k within the</text>
-<text x="820.0" y="573.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">same category</text>
+<text x="820.0" y="556.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">top-k indexed rows of</text>
+<text x="820.0" y="573.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">the same category</text>
 <rect x="960" y="510" width="180" height="80" rx="8" fill="#eaf1fb" stroke="#3b6fb6" stroke-width="1.5"/>
 <text x="1050.0" y="539.0" font-size="14" font-weight="700" fill="#1a1a1a" text-anchor="middle">Filter</text>
-<text x="1050.0" y="556.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">indexed rows only,</text>
+<text x="1050.0" y="556.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">keep matches that</text>
 <text x="1050.0" y="573.0" font-size="12" font-weight="400" fill="#444" text-anchor="middle">score above 0.3</text>
 <path d="M220 550H270" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
 <path d="M450 550H500" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
@@ -85,8 +79,6 @@
 <path d="M910 550H960" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
 <path d="M820.0 360V510" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
 <text x="828.0" y="430" font-size="12" font-weight="400" fill="#1a1a1a" text-anchor="start">vector search</text>
-<path d="M1050.0 360V510" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
-<text x="1058.0" y="430" font-size="12" font-weight="400" fill="#1a1a1a" text-anchor="start">row status</text>
 <path d="M1140 550H1190" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#a)"/>
 <rect x="1180" y="446" width="200" height="176" rx="12" fill="none" stroke="#555" stroke-width="1.5" stroke-dasharray="7 5"/>
 <text x="1196" y="469" font-size="15" font-weight="700" fill="#555" text-anchor="start">Similar products</text>

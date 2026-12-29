@@ -12,7 +12,6 @@ TEST_DATABASE_URL = os.environ.get(
 os.environ |= {
     "ENVIRONMENT": "testing",
     "DATABASE_URL": TEST_DATABASE_URL,
-    "QDRANT_COLLECTION": "products_test",
     "SEARCH_MIN_SCORE": "-1",  # tests see every match unless they set a minimum
     "STORAGE_ENDPOINT_URL": "",
     "STORAGE_PUBLIC_ENDPOINT_URL": "",
@@ -38,8 +37,6 @@ from src.indexing.config import indexing_settings  # noqa: E402
 from src.indexing.service import redis_settings  # noqa: E402
 from src.indexing.worker import WorkerSettings  # noqa: E402
 from src.main import app  # noqa: E402
-from src.vector_store.client import ensure_collection  # noqa: E402
-from src.vector_store.config import qdrant_settings  # noqa: E402
 from tests.helpers import add_photo, create_product, sign_up  # noqa: E402
 
 FIXTURES = Path("tests/fixtures")
@@ -93,9 +90,7 @@ async def client(database: None) -> AsyncIterator[AsyncClient]:
     # ASGITransport doesn't run lifespan events, so enter it explicitly. Session scope
     # means the models load once for the whole run.
     async with app.router.lifespan_context(app):
-        # Start every run with an empty collection and queue (both test-only).
-        await app.state.qdrant.delete_collection(qdrant_settings.COLLECTION)
-        await ensure_collection(app.state.qdrant, qdrant_settings.COLLECTION)
+        # Start every run with an empty queue (test-only).
         await app.state.queue.flushdb()
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as ac:
@@ -143,7 +138,6 @@ async def _run_worker() -> Worker:
         ctx={
             "models": app.state.models,
             "runner": app.state.inference_runner,
-            "qdrant": app.state.qdrant,
             "storage": app.state.storage,
         },
     )

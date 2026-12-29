@@ -1,5 +1,5 @@
 """Upload → complete → worker → searchable (positives) or stored (anchors), against real
-Postgres, Qdrant, Redis and object storage, with the real Arq worker run in-process."""
+Postgres, Redis and object storage, with the real Arq worker run in-process."""
 
 import asyncio
 import hashlib
@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from arq.worker import Worker
 from httpx import AsyncClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from src.catalog.config import catalog_settings
 from src.catalog.constants import PhotoKind, PhotoStatus
@@ -22,7 +22,6 @@ from src.indexing import worker
 from src.indexing.constants import index_job_id
 from src.indexing.tasks import sweep
 from src.main import app
-from src.vector_store.config import qdrant_settings
 from tests.helpers import (
     add_photo,
     create_product,
@@ -50,10 +49,20 @@ async def my_id(client: AsyncClient) -> int:
     return (await client.get("/vendors/me")).json()["id"]
 
 
-async def points(*photo_ids: int) -> list:
-    return await app.state.qdrant.retrieve(
-        qdrant_settings.COLLECTION, ids=list(photo_ids), with_vectors=True, with_payload=True
-    )
+async def vectors(*photo_ids: int) -> list[np.ndarray]:
+    """The stored embeddings of those of the photos that have one."""
+    async with SessionFactory() as session:
+        rows = await session.scalars(
+            select(PositiveImage.embedding).where(
+                PositiveImage.id.in_(photo_ids), PositiveImage.embedding.is_not(None)
+            )
+        )
+        return [np.asarray(row) for row in rows]
+
+
+async def found_products(client: AsyncClient, image: bytes) -> set[int]:
+    body = await search(client, image, top_k=50)
+    return {m["product_id"] for i in body["items"] for m in i["matches"]}
 
 
 # --- Positives --------------------------------------------------------------------------
@@ -87,10 +96,10 @@ async def test_positive_is_indexed_and_searchable(
     assert resp.status_code == 409  # already done
 
     # The stored vector is the encoder's embedding of exactly this file.
-    [point] = await points(photo["id"])
-    assert point.payload == {"category": "shoes", "storage_key": photo["storage_key"]}
+    [vector] = await vectors(photo["id"])
     expected, _, _ = app.state.models.embed_product_photo(shoe)
-    assert float(np.dot(point.vector, expected)) > 0.999
+    cosine = vector @ expected / (np.linalg.norm(vector) * np.linalg.norm(expected))
+    assert cosine > 0.999
 
     # The outfit photo's shoes match this product. (Plain product shots are a poor query:
     # the detector was trained on worn outfits and often misses isolated items.)
@@ -202,7 +211,7 @@ async def test_file_that_differs_from_its_hash_is_rejected(
     photo = await get_photo(client, created["photo"], "positive")
     assert photo["status"] == "failed"
     assert "not the one" in photo["error"]
-    assert await points(photo["id"]) == []
+    assert await vectors(photo["id"]) == []
 
 
 # --- Upload rules -----------------------------------------------------------------------
@@ -244,7 +253,7 @@ async def test_category_change_moves_everything(
         "anchor": await add_photo(client, http, product, "anchor", files["anchor"], "image/png"),
     }
     await run_worker()
-    [before] = await points(old["positive"]["id"])
+    [before] = await vectors(old["positive"]["id"])
 
     url = f"/products/{product['id']}"
     resp = await client.patch(url, json={"category": "shoes"})
@@ -266,12 +275,8 @@ async def test_category_change_moves_everything(
         assert new["storage_key"] == f"{kind}/shoes/{vendor_id}/{sha(files[kind])}.{extension}"
         assert await app.state.storage.head(old[kind]["storage_key"]) is None
         assert (await http.get(new["image_url"])).content == files[kind]
-    [after] = await points(old["positive"]["id"])
-    assert after.vector == before.vector
-    assert after.payload == {
-        "category": "shoes",
-        "storage_key": changed["positive"]["storage_key"],
-    }
+    [after] = await vectors(old["positive"]["id"])
+    assert np.array_equal(after, before)
     body = await search(client, query_image, top_k=50)
     found = {m["product_id"]: i["category"] for i in body["items"] for m in i["matches"]}
     assert found[product["id"]] == "shoes"
@@ -309,20 +314,21 @@ async def test_category_change_waits_for_running_job(
 
 
 async def test_delete_product_removes_rows_vectors_and_files(
-    client: AsyncClient, http: AsyncClient, run_worker: RunWorker
+    client: AsyncClient, http: AsyncClient, run_worker: RunWorker, query_image: bytes
 ) -> None:
-    product = await create_product(client, "bag")
+    product = await create_product(client, "shoes")
     positive = await add_photo(client, http, product, "positive", unique(SHOE))
     anchor = await add_photo(client, http, product, "anchor", unique(WORN), "image/png")
     await run_worker()
-    assert len(await points(positive["id"])) == 1
+    assert len(await vectors(positive["id"])) == 1
+    assert product["id"] in await found_products(client, query_image)
 
     assert (await client.delete(f"/products/{product['id']}")).status_code == 204
     assert (await client.get(f"/products/{product['id']}")).status_code == 404
     async with SessionFactory() as session:
         assert await session.get(PositiveImage, positive["id"]) is None
         assert await session.get(AnchorImage, anchor["id"]) is None
-    assert await points(positive["id"]) == []
+    assert product["id"] not in await found_products(client, query_image)
     for photo in (positive, anchor):
         assert await app.state.storage.head(photo["storage_key"]) is None
 
@@ -350,8 +356,8 @@ async def test_job_for_deleted_photo_is_skipped(
     product = await create_product(client, "shoes")
     photo = await add_photo(client, http, product, "positive", unique(SHOE))
     assert (await client.delete(photo_url(photo, "positive"))).status_code == 204
-    await run_worker()  # the queued job finds no row and must not create a point
-    assert await points(photo["id"]) == []
+    await run_worker()  # the queued job finds no row and must do nothing
+    assert await vectors(photo["id"]) == []
     assert await app.state.storage.head(photo["storage_key"]) is None
 
 
