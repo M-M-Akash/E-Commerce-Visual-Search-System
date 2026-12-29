@@ -1,12 +1,29 @@
 # E-Commerce Visual Search System
 
-Photo in → detect fashion items → embed each crop → the most similar products per category.
+This system lets shoppers search a store with a photo instead of words. Clothes are hard to describe:
+someone who sees a jacket they like rarely knows the right words for its cut, pattern or style, so a
+text search misses products that the store does have. Here they upload a photo, for example of a whole
+outfit. The system finds each fashion item in it, compares it with the photos of the store's products,
+and shows the most similar ones for every item. Vendors add their own products, and the model can be
+fine-tuned on the store's own photos.
+
+**Not only for fashion.** The parts around the two models (uploads, indexing, vector search, measuring,
+fine-tuning and switching models without downtime) don't depend on clothes. The same design can search
+furniture, spare parts, tiles or artwork. For another field you would replace:
+
+- the **detector**, with one that finds your kind of objects;
+- the **encoder**, with one that places similar objects close together. The closer it is to the current
+  one (Swin-Base, 128 numbers per photo), the less you have to change in `src/ml/`;
+- the **categories** in `src/catalog/constants.py`, plus a migration for their database rule and
+  vector indexes. They must match the detector's labels.
+
+Then index the products again.
 
 ![Searching with a photo: the items are boxed, then similar products appear row by row](media/demo.gif)
 
 ## Architecture
 
-![Indexing pipeline, prediction pipeline and the planned training pipeline](media/architecture.svg)
+![Shoppers search with a photo, vendors add products, and the encoder is fine-tuned on the stored photo pairs](media/architecture.svg)
 
 - **Indexing.** Vendors log in and add their products. A product has a name, a category and exactly two photos, which go straight to S3.
   The **positive** (a clean product photo) is embedded, its vector stored in Postgres (pgvector), and shown in search. The
@@ -16,7 +33,8 @@ Photo in → detect fashion items → embed each crop → the most similar produ
   filtered (indexed rows, score above `SEARCH_MIN_SCORE`).
 - **Training.** The anchor and the positive of a product are a training pair. The pairs
   are stored, the encoder's quality on them can be [measured](#measuring-the-encoder), and its last
-  layer [fine-tuned](#fine-tuning-the-encoder). Putting a fine-tuned model live is not implemented yet.
+  layer [fine-tuned](#fine-tuning-the-encoder). You decide whether the result is [put live](#putting-a-model-live),
+  and a [nightly check](#nightly-check-and-alerts) tells you when a new training is worth considering.
 
 ## The models
 
